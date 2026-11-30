@@ -100,6 +100,21 @@ export function StreamingServersManager() {
     load()
   }, [load])
 
+  // Refresco periódico del estado real: evita que un nodo quede marcado
+  // offline si la primera consulta coincidió con un reinicio/actualización.
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (mountedRef.current) load()
+    }, 30000)
+    return () => clearInterval(id)
+  }, [load])
+
+  useEffect(() => {
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
   // Polling cada 3s mientras haya un provisioning en curso
   useEffect(() => {
     if (!provisioningActive) return
