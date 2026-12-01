@@ -38,13 +38,25 @@ async function fetchText(path, { admin = false, timeoutMs = 5000 } = {}) {
   }
 }
 
+// Cache corto del estado global: /health y /api/admin/streaming-status lo
+// piden en cada poll del monitor (cada 10 s) y getMountStatus lo vuelve a
+// pedir por cada stream. Sin cache, un Icecast lento hace que /health
+// responda 503 y el nodo parpadee como "offline" en /admin/monitor.
+const GLOBAL_STATUS_TTL_MS = 2000
+let globalStatusCache = { at: 0, data: null }
+
 /**
  * Lee el estado global de Icecast (todos los mountpoints).
  * @returns {Promise<IcecastStatus>}
  */
 export async function getGlobalStatus() {
+  if (globalStatusCache.data && Date.now() - globalStatusCache.at < GLOBAL_STATUS_TTL_MS) {
+    return globalStatusCache.data
+  }
   const json = await fetchText('/status-json.xsl')
-  return JSON.parse(json)
+  const data = JSON.parse(json)
+  globalStatusCache = { at: Date.now(), data }
+  return data
 }
 
 /**

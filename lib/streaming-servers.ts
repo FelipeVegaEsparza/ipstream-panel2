@@ -137,22 +137,31 @@ export async function probeServerTarget(
   target: StreamingServerTarget,
   timeoutMs = 5000
 ): Promise<AgentProbe> {
-  try {
-    const res = await fetch(`${target.baseUrl}/health`, {
-      signal: AbortSignal.timeout(timeoutMs),
-    })
-    let build: string | null = null
+  // Un solo intento fallido (un pico de latencia, un GC del agente) marcaba
+  // el nodo como offline en /admin/monitor hasta el siguiente poll. Se
+  // reintenta una vez antes de darlo por caído.
+  for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const data = (await res.json()) as { build?: unknown }
-      const raw = typeof data.build === 'string' ? data.build.trim() : ''
-      build = raw && raw !== 'unknown' && raw !== 'dev' ? raw.slice(0, 7) : null
+      const res = await fetch(`${target.baseUrl}/health`, {
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      let build: string | null = null
+      try {
+        const data = (await res.json()) as { build?: unknown }
+        const raw = typeof data.build === 'string' ? data.build.trim() : ''
+        build = raw && raw !== 'unknown' && raw !== 'dev' ? raw.slice(0, 7) : null
+      } catch {
+        build = null
+      }
+      // Cualquier respuesta HTTP prueba que el agente está vivo. Un 503 del
+      // /health significa "degradado" (Icecast o DB lentos por un instante),
+      // no "caído": si lo tratáramos como offline el monitor parpadearía.
+      return { online: true, build }
     } catch {
-      build = null
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 300))
     }
-    return { online: res.ok, build }
-  } catch {
-    return { online: false, build: null }
   }
+  return { online: false, build: null }
 }
 
 /** Health check HTTP de un target (sin token requerido en /health). */
