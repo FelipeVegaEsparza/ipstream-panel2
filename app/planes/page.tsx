@@ -3,6 +3,7 @@ import { Clapperboard, ExternalLink, HardDrive, MonitorPlay, Radio, Sparkles } f
 import { prisma } from '@/lib/prisma'
 import { PanelLogo } from '@/components/ui/PanelLogo'
 import { planSlug, toPublicPlan } from '@/lib/plans'
+import { formatAiPresentations } from '@/lib/ai-usage-format'
 import s from './[slug]/plan.module.css'
 
 export const dynamic = 'force-dynamic'
@@ -149,8 +150,7 @@ export default async function PlanesPage({
                       {plan.aiLiveEnabled && Boolean(plan.aiMonthlyCharacters) && (
                         <div className={s.aiBadge}>
                           <Sparkles size={12} />
-                          Locutor IA · {Number(plan.aiMonthlyCharacters).toLocaleString('es-CL')}{' '}
-                          caracteres/mes
+                          Locutor IA · {formatAiPresentations(Number(plan.aiMonthlyCharacters))}
                         </div>
                       )}
 

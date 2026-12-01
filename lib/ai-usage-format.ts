@@ -4,6 +4,16 @@ export function formatAiNumber(value: number, locale: 'es' | 'en'): string {
   )
 }
 
+// Caracteres por presentación: medido con los templates reales
+// (lib/live-console/presenter.ts → 72,2 caracteres en promedio, 53–88).
+// Se usa para mostrar el cupo en algo que el cliente entiende.
+export const AI_CHARS_PER_PRESENTATION = 72
+
+export function formatAiPresentations(characters: number, locale: 'es' | 'en' = 'es'): string {
+  const count = Math.max(0, Math.round(characters / AI_CHARS_PER_PRESENTATION))
+  return `~${formatAiNumber(count, locale)} presentaciones/mes`
+}
+
 export function formatAiMusic(seconds: number): string {
   const total = Math.max(0, Math.round(seconds))
   if (total < 60) return `${total} s`

@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation'
 import { PanelLogo } from '@/components/ui/PanelLogo'
 import { prisma } from '@/lib/prisma'
 import { planSlug, toPublicPlan } from '@/lib/plans'
+import { formatAiPresentations } from '@/lib/ai-usage-format'
 import { SignupForm, PublicPlan } from '@/components/public/SignupForm'
 import { Radio, MonitorPlay, HardDrive, Clapperboard, ExternalLink } from 'lucide-react'
 import s from './plan.module.css'
@@ -155,8 +156,7 @@ export default async function PlanPage({
 
                   {plan.aiLiveEnabled && Boolean(plan.aiMonthlyCharacters) && (
                     <div className={s.aiBadge}>
-                      Locutor IA · {Number(plan.aiMonthlyCharacters).toLocaleString('es-CL')}{' '}
-                      caracteres/mes
+                      Locutor IA · {formatAiPresentations(Number(plan.aiMonthlyCharacters))}
                     </div>
                   )}
 
