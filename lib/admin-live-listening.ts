@@ -10,8 +10,12 @@ import { getServerTarget } from '@/lib/streaming-servers'
 
 export async function getLiveListenersByClient(): Promise<Map<string, number>> {
   const map = new Map<string, number>()
+  // Se consultan TODOS los servidores activos, no solo los marcados sanos:
+  // isHealthy lo refresca el health check periódico y un nodo que se reinicia
+  // o tiene un pico de latencia queda marcado caído un rato. Si lo filtráramos,
+  // sus oyentes se reportarían como 0 aunque el stream esté al aire.
   const servers = await prisma.streamingServer.findMany({
-    where: { isActive: true, isHealthy: true },
+    where: { isActive: true },
     select: { id: true },
   })
 
@@ -22,7 +26,7 @@ export async function getLiveListenersByClient(): Promise<Map<string, number>> {
       try {
         const res = await fetch(`${target.baseUrl}/api/admin/streaming-status`, {
           headers: { Authorization: `Bearer ${target.token}` },
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(6000),
         })
         if (!res.ok) return
         const data = await res.json()
