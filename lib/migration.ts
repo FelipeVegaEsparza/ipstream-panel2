@@ -140,6 +140,39 @@ async function stopOnServer(baseUrl: string, token: string, clientId: string, se
   }
 }
 
+/**
+ * Arranca el stream en un servidor concreto (no en el asignado actualmente).
+ * Se usa para devolver el cliente al origen cuando la migración falla.
+ */
+async function startOnServer(baseUrl: string, token: string, clientId: string, service: MigrationService) {
+  const path = service === 'radio'
+    ? `/api/streams/${encodeURIComponent(clientId)}/start`
+    : `/api/video/${encodeURIComponent(clientId)}/start`
+  try {
+    await fetch(`${baseUrl}${path}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(90000),
+    })
+  } catch {
+    // best-effort: el supervisor del nodo reintenta si autoRestart sigue activo
+  }
+}
+
+/**
+ * El stop del agente deja autoRestart=0. Tras un rollback hay que reactivarlo
+ * para que el supervisor del nodo vuelva a levantar la radio si se cae.
+ * (VideoStream no tiene la columna.)
+ */
+async function rearmAutoRestart(clientId: string, service: MigrationService) {
+  if (service !== 'radio') return
+  try {
+    await prisma.radioStream.update({ where: { clientId }, data: { autoRestart: true } })
+  } catch {
+    // best-effort
+  }
+}
+
 export async function runClientMigration(
   clientId: string,
   services: MigrationService[],
@@ -222,9 +255,18 @@ async function migrateService(
     throw new MigrationError(`Migración interrumpida: ${(err as Error).message}`, 502)
   }
 
-  // 4. Swap de serverId + reescritura de URLs
+  // 4. Detener el origen ANTES del swap.
+  // El stop del agente escribe radio_streams.status='off' y autoRestart=0
+  // filtrando solo por clientId (no por servidor). Si corriera después del
+  // swap, pisaría el estado del stream recién arrancado en el destino y lo
+  // dejaría como "off" con autoRestart=0 (el supervisor no lo recuperaría).
+  await stopOnServer(sourceTarget.baseUrl, sourceTarget.token, clientId, service)
+
+  // 5. Swap de serverId + reescritura de URLs
   const swapped = await swapServerId(clientId, service, target.id)
   if (!swapped) {
+    await startOnServer(sourceTarget.baseUrl, sourceTarget.token, clientId, service)
+    await rearmAutoRestart(clientId, service)
     await cleanupFiles(target.baseUrl, target.token, clientId, files)
     throw new MigrationError('No se pudo actualizar la asignación del cliente', 500)
   }
@@ -233,23 +275,27 @@ async function migrateService(
     service === 'radio' ? { radioServerId: target.id } : { videoServerId: target.id }
   )
 
-  // 5. Arrancar en destino
+  // 6. Arrancar en destino. Si falla, se revierte y el origen vuelve al aire.
   try {
     if (service === 'radio') await streamingClient.start(clientId)
     else await videoClient.start(clientId)
   } catch (err) {
-    // Rollback post-swap: revertir asignación y limpiar destino
+    // Rollback post-swap: revertir asignación, limpiar destino y rearmar origen
     await swapServerId(clientId, service, source.serverId)
     await rewriteClientPublicUrls(
       clientId,
       service === 'radio' ? { radioServerId: source.serverId } : { videoServerId: source.serverId }
     )
     await cleanupFiles(target.baseUrl, target.token, clientId, files)
-    throw new MigrationError(`La migración falló al arrancar en el destino; se revirtió: ${(err as Error).message}`, 502)
+    await startOnServer(sourceTarget.baseUrl, sourceTarget.token, clientId, service)
+    await rearmAutoRestart(clientId, service)
+    throw new MigrationError(
+      `La migración falló al arrancar en el destino; se revirtió y el origen volvió al aire: ${(err as Error).message}`,
+      502
+    )
   }
 
-  // 6. Detener origen (best-effort) y limpiar sus archivos
-  await stopOnServer(sourceTarget.baseUrl, sourceTarget.token, clientId, service)
+  // 7. Limpiar los archivos del origen (ya detenido y sin la asignación)
   await cleanupFiles(sourceTarget.baseUrl, sourceTarget.token, clientId, files)
 
   loggerAudit(clientId, service, 'migrated', adminId, target.id, copied)

@@ -44,7 +44,7 @@ export default async function streamRoutes(app) {
       SELECT
         rs.id, rs.clientId, rs.icecastMount, rs.bitrate, rs.status,
         rs.liquidsoapRunning, rs.liquidsoapPid, rs.liquidsoapStartedAt,
-        rs.currentTitle, rs.currentArtist, rs.listenerCount, rs.lastStatusAt,
+        rs.currentTitle, rs.currentArtist, rs.lastStatusAt,
         rs.lastError, rs.updatedAt,
         c.name AS clientName
       FROM radio_streams rs
@@ -128,7 +128,8 @@ export default async function streamRoutes(app) {
         liquidsoapRunning: !!rs.liquidsoapRunning,
         currentTitle: rs.currentTitle,
         currentArtist: rs.currentArtist,
-        listenerCount: rs.listenerCount,
+        // Oyentes en vivo desde Icecast (la columna listenerCount ya no existe)
+        listenerCount: mount?.listeners ?? 0,
         lastError: rs.lastError,
         lastStatusAt: rs.lastStatusAt,
       },
