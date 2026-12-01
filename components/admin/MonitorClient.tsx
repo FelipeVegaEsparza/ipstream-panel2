@@ -45,6 +45,7 @@ interface ServerHealthRow {
     lastHealthAt: string | null
   }
   online: boolean
+  degraded: boolean
   radioClients: number
   videoClients: number
   accounts: number
@@ -209,13 +210,26 @@ export function MonitorClient() {
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
                   {servers.map((s) => (
-                    <div key={s.server.id} className={`rounded-lg border p-3 ${s.online ? 'border-green-700/40' : 'border-red-700/40'}`}>
+                    <div
+                      key={s.server.id}
+                      className={`rounded-lg border p-3 ${
+                        !s.online
+                          ? 'border-red-700/40'
+                          : s.degraded
+                            ? 'border-amber-600/40'
+                            : 'border-green-700/40'
+                      }`}
+                    >
                       <div className="flex items-center justify-between">
                         <span className="font-medium text-foreground">{s.server.name}</span>
-                        {s.online ? (
-                          <span className="text-xs px-2 py-0.5 rounded bg-green-900 text-green-300">{t('admin.monitor.online')}</span>
-                        ) : (
+                        {!s.online ? (
                           <span className="text-xs px-2 py-0.5 rounded bg-red-900 text-red-300">{t('admin.monitor.down')}</span>
+                        ) : s.degraded ? (
+                          <span className="text-xs px-2 py-0.5 rounded bg-amber-900 text-amber-300" title={t('admin.monitor.degradedHint')}>
+                            {t('admin.monitor.degraded')}
+                          </span>
+                        ) : (
+                          <span className="text-xs px-2 py-0.5 rounded bg-green-900 text-green-300">{t('admin.monitor.online')}</span>
                         )}
                       </div>
                       <div className="text-xs text-muted-foreground mt-1">

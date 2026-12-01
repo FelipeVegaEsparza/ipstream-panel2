@@ -127,6 +127,8 @@ export interface AgentProbe {
   online: boolean
   /** SHA corto que reporta el agente en /health (null si es viejo o no responde). */
   build: string | null
+  /** Respondió, pero su /health salió degradado (503: un check interno falla). */
+  degraded: boolean
 }
 
 /**
@@ -156,12 +158,12 @@ export async function probeServerTarget(
       // Cualquier respuesta HTTP prueba que el agente está vivo. Un 503 del
       // /health significa "degradado" (Icecast o DB lentos por un instante),
       // no "caído": si lo tratáramos como offline el monitor parpadearía.
-      return { online: true, build }
+      return { online: true, degraded: !res.ok, build }
     } catch {
       if (attempt === 0) await new Promise((r) => setTimeout(r, 300))
     }
   }
-  return { online: false, build: null }
+  return { online: false, degraded: false, build: null }
 }
 
 /** Health check HTTP de un target (sin token requerido en /health). */
@@ -187,6 +189,8 @@ export interface ServerHealthResult {
     lastHealthAt: Date | null
   }
   online: boolean
+  /** Responde pero su /health está degradado (un check interno falla). */
+  degraded: boolean
   radioClients: number
   videoClients: number
   accounts: number // clientes únicos con radio y/o TV en este servidor
@@ -212,12 +216,14 @@ export async function checkAllServers(): Promise<ServerHealthResult[]> {
 
   for (const s of servers) {
     let online = false
+    let degraded = false
     let agentBuild: string | null = null
     if (s.isActive) {
       const target = await fetchServerTarget(s.id)
       if (target) {
         const probe = await probeServerTarget(target)
         online = probe.online
+        degraded = probe.degraded
         agentBuild = probe.build
       }
     }
@@ -256,6 +262,7 @@ export async function checkAllServers(): Promise<ServerHealthResult[]> {
         lastHealthAt: server.lastHealthAt,
       },
       online,
+      degraded: online && degraded,
       radioClients,
       videoClients,
       accounts: accountIds.size,
