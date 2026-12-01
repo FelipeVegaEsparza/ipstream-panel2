@@ -431,6 +431,14 @@ async function runProvision(serverId: string): Promise<void> {
     // 3. Config
     await step('Escribiendo configuración (.env)', () => writeNodeConfig(server, ssh))
 
+    // El agente resuelve su identidad (streaming_servers.tokenEnc) al
+    // arrancar. Hay que dejarlo activo ANTES de levantar el stack: si la fila
+    // todavía está inactiva el agente no se reconoce y reporta 0 streams.
+    await prisma.streamingServer.update({
+      where: { id: serverId },
+      data: { isActive: true },
+    })
+
     // 4. Levantar + health
     await step('Levantando el stack de streaming', () => upAndHealth(serverId, ssh, server.type))
 
