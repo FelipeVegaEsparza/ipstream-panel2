@@ -209,20 +209,28 @@ export function MonitorClient() {
                 </p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                  {servers.map((s) => (
+                  {servers.map((s) => {
+                    const inactive = !s.server.isActive
+                    return (
                     <div
                       key={s.server.id}
                       className={`rounded-lg border p-3 ${
-                        !s.online
-                          ? 'border-red-700/40'
-                          : s.degraded
-                            ? 'border-amber-600/40'
-                            : 'border-green-700/40'
+                        inactive
+                          ? 'border-border'
+                          : !s.online
+                            ? 'border-red-700/40'
+                            : s.degraded
+                              ? 'border-amber-600/40'
+                              : 'border-green-700/40'
                       }`}
                     >
                       <div className="flex items-center justify-between">
                         <span className="font-medium text-foreground">{s.server.name}</span>
-                        {!s.online ? (
+                        {inactive ? (
+                          <span className="text-xs px-2 py-0.5 rounded bg-secondary text-muted-foreground">
+                            {t('admin.monitor.inactive')}
+                          </span>
+                        ) : !s.online ? (
                           <span className="text-xs px-2 py-0.5 rounded bg-red-900 text-red-300">{t('admin.monitor.down')}</span>
                         ) : s.degraded ? (
                           <span className="text-xs px-2 py-0.5 rounded bg-amber-900 text-amber-300" title={t('admin.monitor.degradedHint')}>
@@ -240,7 +248,8 @@ export function MonitorClient() {
                         <div className="text-xs text-red-400 mt-1">{t('admin.monitor.affectedClients', { count: s.affectedClients })}</div>
                       )}
                     </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </div>

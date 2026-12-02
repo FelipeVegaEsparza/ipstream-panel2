@@ -201,8 +201,12 @@ export function StreamingServersManager() {
     }
   }
 
-  const StatusDot = ({ online }: { online: boolean }) => (
-    online ? (
+  const StatusDot = ({ online, inactive }: { online: boolean; inactive?: boolean }) => (
+    inactive ? (
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+        <span className="h-2 w-2 rounded-full bg-muted-foreground" /> {t('admin.servers.inactive')}
+      </span>
+    ) : online ? (
       <span className="inline-flex items-center gap-1.5 text-xs font-medium text-green-400">
         <span className="h-2 w-2 rounded-full bg-green-400 animate-pulse" /> {t('admin.servers.online')}
       </span>
@@ -345,7 +349,7 @@ export function StreamingServersManager() {
                       ) : server.provisionStatus === 'done' ? (
                         <Badge className="bg-purple-500/15 text-purple-400"><Rocket className="h-3 w-3 mr-1" /> {t('admin.servers.nodeBadge')}</Badge>
                       ) : null}
-                      {!isProvisioningNow && !isUpdatingNow && <StatusDot online={online} />}
+                      {!isProvisioningNow && !isUpdatingNow && <StatusDot online={online} inactive={!server.isActive} />}
                       {h?.buildOutdated && !isProvisioningNow && !isUpdatingNow && (
                         <Badge
                           className="bg-amber-500/15 text-amber-400 cursor-help"
