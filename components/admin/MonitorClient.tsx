@@ -227,7 +227,10 @@ export function MonitorClient() {
                       <div className="flex items-center justify-between">
                         <span className="font-medium text-foreground">{s.server.name}</span>
                         {inactive ? (
-                          <span className="text-xs px-2 py-0.5 rounded bg-secondary text-muted-foreground">
+                          <span
+                            className="text-xs px-2 py-0.5 rounded bg-secondary text-muted-foreground"
+                            title={t('admin.monitor.inactiveHint')}
+                          >
                             {t('admin.monitor.inactive')}
                           </span>
                         ) : !s.online ? (

@@ -38,6 +38,11 @@ function legacyEnvTarget(): StreamingServerTarget | null {
   }
 }
 
+/** Target del agente local del panel (agente del host donde corre el panel). */
+export function getLocalAgentTarget(): StreamingServerTarget | null {
+  return legacyEnvTarget()
+}
+
 async function fetchServerTarget(id: string): Promise<StreamingServerTarget | null> {
   const cached = serverCache.get(id)
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.target
@@ -71,6 +76,27 @@ export function invalidateServerCache(id?: string) {
 /** Target de un servidor por id (null si no existe o está inactivo). */
 export function getServerTarget(id: string): Promise<StreamingServerTarget | null> {
   return fetchServerTarget(id)
+}
+
+/**
+ * Target de un servidor por id ignorando `isActive`.
+ * Solo para leer stats del host: un nodo desactivado para streaming puede
+ * seguir corriendo (p. ej. el host del panel) y queremos ver su CPU/RAM/disco.
+ */
+export async function getServerTargetAny(id: string): Promise<StreamingServerTarget | null> {
+  const s = await prisma.streamingServer.findUnique({ where: { id } })
+  if (!s) return null
+  try {
+    return {
+      id: s.id,
+      baseUrl: s.baseUrl.replace(/\/+$/, ''),
+      token: decrypt(s.tokenEnc),
+      publicHostname: s.publicHostname,
+      publicUrl: s.publicUrl,
+    }
+  } catch {
+    return null
+  }
 }
 
 /** Target por defecto: primer servidor activo; si no hay ninguno, env (legacy). */

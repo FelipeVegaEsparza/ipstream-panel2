@@ -6,7 +6,7 @@
 
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { getServerTarget } from '@/lib/streaming-servers'
+import { getServerTargetAny } from '@/lib/streaming-servers'
 import { getSession } from '@/lib/session'
 
 export const dynamic = 'force-dynamic'
@@ -18,24 +18,28 @@ export async function GET() {
   }
 
   const servers = await prisma.streamingServer.findMany({ orderBy: { createdAt: 'asc' } })
-  const results: { serverId: string; name: string; type: string; online: boolean; stats: any }[] = []
 
-  for (const s of servers) {
-    const target = s.isActive ? await getServerTarget(s.id) : null
-    let stats: any = null
-    if (target) {
-      try {
-        const res = await fetch(`${target.baseUrl}/api/admin/host-stats`, {
-          headers: { Authorization: `Bearer ${target.token}` },
-          signal: AbortSignal.timeout(8000),
-        })
-        if (res.ok) stats = await res.json()
-      } catch {
-        stats = null
+  // Se sondean todos (también los desactivados): el host del panel ya no hace
+  // streaming pero sus stats de CPU/RAM/disco siguen interesando. En paralelo
+  // para no sumar 8 s por servidor cuando alguno no responde.
+  const results = await Promise.all(
+    servers.map(async (s) => {
+      const target = await getServerTargetAny(s.id)
+      let stats: any = null
+      if (target) {
+        try {
+          const res = await fetch(`${target.baseUrl}/api/admin/host-stats`, {
+            headers: { Authorization: `Bearer ${target.token}` },
+            signal: AbortSignal.timeout(8000),
+          })
+          if (res.ok) stats = await res.json()
+        } catch {
+          stats = null
+        }
       }
-    }
-    results.push({ serverId: s.id, name: s.name, type: s.type, online: !!stats, stats })
-  }
+      return { serverId: s.id, name: s.name, type: s.type, online: !!stats, stats }
+    })
+  )
 
   return NextResponse.json({ servers: results })
 }
