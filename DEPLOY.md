@@ -415,3 +415,29 @@ El panel envía correos a los clientes (boletas, avisos, soporte) vía **Resend*
 ---
 
 **Dudas**: revisar el workflow `.github/workflows/deploy.yml` y `deploy/scripts/deploy.sh` para entender cada paso.
+---
+
+## Tuning de MySQL (producción)
+
+Los valores viven en `deploy/docker-compose.prod.yml` (servicio `db`), no en `SET GLOBAL`:
+
+| Variable | Default | Flag |
+| --- | --- | --- |
+| `MYSQL_MAX_CONNECTIONS` | `300` | `--max-connections` |
+| `MYSQL_BUFFER_POOL_BYTES` | `1073741824` (1 GB) | `--innodb-buffer-pool-size` |
+
+Cambiarlos requiere **recrear el contenedor**:
+
+```bash
+cd /opt/ipstream-panel
+docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d db
+```
+
+Impacto: ~10–20 s sin base. El panel deja de responder un instante y los agentes
+reintentan; **el audio no se corta** (Liquidsoap → Icecast no consulta MySQL para
+reproducir). Verificar después:
+
+```bash
+docker exec ipstream-db mysql -uroot -p"$MYSQL_ROOT_PASSWORD" \
+  -e "SHOW VARIABLES LIKE 'max_connections'; SHOW VARIABLES LIKE 'innodb_buffer_pool_size';"
+```

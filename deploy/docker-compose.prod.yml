@@ -13,6 +13,22 @@
 # =====================================================
 
 services:
+  # =====================================================
+  # MySQL — tuning de producción
+  # =====================================================
+  # El comando reemplaza la lista del compose base (compose no fusiona arrays),
+  # así que hay que repetir los flags de charset/autenticación.
+  # Ajustes: más conexiones (cada worker de Prisma abre un pool) y buffer pool
+  # de 1 GB (el default de 128 MB es poco para el panel + agentes de nodos).
+  # Aplicar requiere recrear el contenedor: docker compose up -d db
+  db:
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-authentication-plugin=mysql_native_password
+      - --max-connections=${MYSQL_MAX_CONNECTIONS:-300}
+      - --innodb-buffer-pool-size=${MYSQL_BUFFER_POOL_BYTES:-1073741824}
+      - --innodb-buffer-pool-instances=2
   app:
     image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-ipstream}/ipstream-panel:${IMAGE_TAG:-latest}
     container_name: ipstream-app
