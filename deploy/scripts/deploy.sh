@@ -152,8 +152,11 @@ $COMPOSE_CMD pull video-encoder || {
 }
 
 # === 5. Construir servicios locales (agente, icecast, liquidsoap) ===
-echo "🔨 4/9 — Construyendo servicios locales (agente, icecast, liquidsoap, audio-bridge)..."
-$COMPOSE_CMD build agent icecast liquidsoap audio-bridge piper
+# El host del panel es solo dashboard: los servicios de streaming están con
+# profiles:["disabled"] en deploy/docker-compose.prod.yml y no se construyen.
+# Para volver a hacer streaming en este host, quitá esos profiles y restaurá el
+# build de agent/icecast/liquidsoap/audio-bridge/piper.
+echo "🔨 4/9 — Servicios de streaming locales deshabilitados (host solo panel): se omite el build"
 
 # === 6. Esperar a que la DB esté healthy (DB container sigue corriendo) ===
 echo "⏳ 5/9 — Esperando a que MySQL esté healthy..."
@@ -250,6 +253,13 @@ docker stop ipstream-app 2>/dev/null || true
 # === 9. Up de los containers ===
 echo "🚀 8/9 — Levantando containers..."
 $COMPOSE_CMD up -d --remove-orphans
+
+# Limpia contenedores de streaming de deploys anteriores (el host del panel ya
+# no hace streaming). Idempotente: si no existen, no hace nada.
+for c in ipstream-streaming-agent ipstream-icecast ipstream-liquidsoap \
+         ipstream-srs ipstream-video-encoder ipstream-piper ipstream-audio-bridge; do
+  docker rm -f "$c" >/dev/null 2>&1 || true
+done
 
 # === 10. Health check ===
 echo "🏥 9/9 — Verificando health (esperando hasta 120s)..."

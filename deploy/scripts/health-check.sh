@@ -27,7 +27,7 @@ ERRORS=0
 
 # === 1. Containers corriendo ===
 log "=== Containers ==="
-for svc in ipstream-db ipstream-app ipstream-icecast ipstream-liquidsoap ipstream-streaming-agent ipstream-caddy ipstream-srs ipstream-video-encoder; do
+for svc in ipstream-db ipstream-app ipstream-caddy; do
   STATUS=$(docker inspect --format='{{.State.Status}}' "$svc" 2>/dev/null || echo "not_found")
   HEALTH=$(docker inspect --format='{{.State.Health.Status}}' "$svc" 2>/dev/null || echo "n/a")
   if [[ "$STATUS" == "running" ]]; then
@@ -35,6 +35,19 @@ for svc in ipstream-db ipstream-app ipstream-icecast ipstream-liquidsoap ipstrea
   else
     log "  ✗ $svc: $STATUS"
     ERRORS=$((ERRORS + 1))
+  fi
+done
+
+# === 1b. Containers de streaming (opcionales en el host del panel) ===
+for svc in ipstream-icecast ipstream-liquidsoap ipstream-streaming-agent ipstream-srs ipstream-video-encoder; do
+  if docker inspect "$svc" >/dev/null 2>&1; then
+    STATUS=$(docker inspect --format='{{.State.Status}}' "$svc" 2>/dev/null || echo "not_found")
+    if [[ "$STATUS" == "running" ]]; then
+      log "  ✓ $svc: running"
+    else
+      log "  ✗ $svc: $STATUS"
+      ERRORS=$((ERRORS + 1))
+    fi
   fi
 done
 
@@ -52,34 +65,46 @@ fi
 # === 3. Icecast respondiendo ===
 log
 log "=== Icecast ==="
-ICECAST=$(curl -sf http://localhost:8000/status-json.xsl 2>&1)
-if [[ "$ICECAST" == *"icestats"* ]]; then
-  log "  ✓ Icecast status OK"
+if docker inspect ipstream-icecast >/dev/null 2>&1; then
+  ICECAST=$(curl -sf http://localhost:8000/status-json.xsl 2>&1)
+  if [[ "$ICECAST" == *"icestats"* ]]; then
+    log "  ✓ Icecast status OK"
+  else
+    log "  ✗ Icecast: NO RESPONDE"
+    ERRORS=$((ERRORS + 1))
+  fi
 else
-  log "  ✗ Icecast: NO RESPONDE"
-  ERRORS=$((ERRORS + 1))
+  log "  · Icecast deshabilitado (host solo panel)"
 fi
 
 # === 4. Agent health ===
 log
 log "=== Streaming Agent ==="
-AGENT=$(curl -sf http://localhost:4000/health 2>&1)
-if [[ -n "$AGENT" ]]; then
-  log "  ✓ Agent health: $AGENT"
+if docker inspect ipstream-streaming-agent >/dev/null 2>&1; then
+  AGENT=$(curl -sf http://localhost:4000/health 2>&1)
+  if [[ -n "$AGENT" ]]; then
+    log "  ✓ Agent health: $AGENT"
+  else
+    log "  ✗ Agent: NO RESPONDE"
+    ERRORS=$((ERRORS + 1))
+  fi
 else
-  log "  ✗ Agent: NO RESPONDE"
-  ERRORS=$((ERRORS + 1))
+  log "  · Streaming agent deshabilitado (host solo panel)"
 fi
 
 # === 5. SRS ===
 log
 log "=== SRS (Televisión) ==="
-SRS=$(curl -sf http://localhost:8080/api/v1/versions 2>&1)
-if [[ -n "$SRS" ]]; then
-  log "  ✓ SRS: OK"
+if docker inspect ipstream-srs >/dev/null 2>&1; then
+  SRS=$(curl -sf http://localhost:8080/api/v1/versions 2>&1)
+  if [[ -n "$SRS" ]]; then
+    log "  ✓ SRS: OK"
+  else
+    log "  ✗ SRS: NO RESPONDE"
+    ERRORS=$((ERRORS + 1))
+  fi
 else
-  log "  ✗ SRS: NO RESPONDE"
-  ERRORS=$((ERRORS + 1))
+  log "  · SRS deshabilitado (host solo panel)"
 fi
 
 # === 6. Caddy ===

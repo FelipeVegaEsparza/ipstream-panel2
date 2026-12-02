@@ -124,6 +124,9 @@ services:
         max-file: "3"
 
   agent:
+    # Host del panel = solo dashboard: este servicio no se levanta aquí.
+    # Para volver a usarlo, quitá las dos líneas de `profiles`.
+    profiles: ["disabled"]
     environment:
       NODE_ENV: production
       PORT: 4000
@@ -189,6 +192,9 @@ services:
         max-file: "3"
 
   icecast:
+    # Host del panel = solo dashboard: este servicio no se levanta aquí.
+    # Para volver a usarlo, quitá las dos líneas de `profiles`.
+    profiles: ["disabled"]
     environment:
       ICE_ADMIN_USER: ${ICE_ADMIN_USER}
       ICE_ADMIN_PASSWORD: ${ICE_ADMIN_PASSWORD}
@@ -202,6 +208,9 @@ services:
         max-file: "3"
 
   liquidsoap:
+    # Host del panel = solo dashboard: este servicio no se levanta aquí.
+    # Para volver a usarlo, quitá las dos líneas de `profiles`.
+    profiles: ["disabled"]
     # Override del mount de scripts: en prod el agent escribe los .liq en
     # ./data/scripts (no en el repo), entonces liquidsoap debe leer de ahí.
     volumes:
@@ -218,6 +227,9 @@ services:
         max-file: "3"
 
   srs:
+    # Host del panel = solo dashboard: este servicio no se levanta aquí.
+    # Para volver a usarlo, quitá las dos líneas de `profiles`.
+    profiles: ["disabled"]
     image: ossrs/srs:5
     container_name: ipstream-srs
     # La imagen por defecto arranca con `-c conf/docker.conf`; nosotros
@@ -234,6 +246,9 @@ services:
       - ipstream-net
 
   video-encoder:
+    # Host del panel = solo dashboard: este servicio no se levanta aquí.
+    # Para volver a usarlo, quitá las dos líneas de `profiles`.
+    profiles: ["disabled"]
     image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-ipstream}/ipstream-video-encoder:${IMAGE_TAG:-latest}
     container_name: ipstream-video-encoder
     restart: always
@@ -242,6 +257,13 @@ services:
       - video_logs:/var/log/video-encoder
     networks:
       - ipstream-net
+
+  # Locución de respaldo (Piper) y puente de la consola en vivo: solo aplican
+  # a nodos de streaming, no al host del panel.
+  piper:
+    profiles: ["disabled"]
+  audio-bridge:
+    profiles: ["disabled"]
 
 networks:
   ipstream-net:
@@ -268,3 +290,4 @@ volumes:
     name: ipstream_video_library
   srs_hls:
     name: ipstream_srs_hls
+
