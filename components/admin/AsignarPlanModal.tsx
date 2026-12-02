@@ -14,6 +14,8 @@ export interface PlanOption {
   currency: string
   interval: string
   description: string
+  /** Precios alternativos por moneda (PlanPrice). Permite facturar en USD. */
+  prices?: Array<{ currency: string; amount: number }>
 }
 
 export interface AsignarPlanModalProps {
@@ -40,10 +42,25 @@ export function AsignarPlanModal({
     plans.find((p) => p.id !== currentPlanId)?.id ?? plans[0]?.id ?? ''
   )
   const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0])
+  const [currency, setCurrency] = useState<string>('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   if (!open) return null
+
+  const selectedPlan = plans.find((p) => p.id === planId) ?? null
+  // Monedas disponibles del plan: la base + las de PlanPrice (p.ej. USD)
+  const availablePrices = selectedPlan
+    ? [
+        { currency: selectedPlan.currency, amount: selectedPlan.price },
+        ...(selectedPlan.prices || []).filter((p) => p.currency !== selectedPlan.currency),
+      ]
+    : []
+  const effectiveCurrency = availablePrices.some((p) => p.currency === currency)
+    ? currency
+    : (availablePrices[0]?.currency ?? '')
+  const effectiveAmount =
+    availablePrices.find((p) => p.currency === effectiveCurrency)?.amount ?? selectedPlan?.price ?? 0
 
   const handleSubmit = async () => {
     if (!planId) {
@@ -60,6 +77,7 @@ export function AsignarPlanModal({
           clientId,
           planId,
           startDate: new Date(startDate).toISOString(),
+          currency: effectiveCurrency || undefined,
         }),
       })
       if (!res.ok) {
@@ -145,6 +163,28 @@ export function AsignarPlanModal({
               </p>
             )}
           </div>
+
+          {availablePrices.length > 1 && (
+            <div>
+              <label className="text-sm text-muted-foreground block mb-1">
+                {t('admin.assignPlan.currency')}
+              </label>
+              <select
+                value={effectiveCurrency}
+                onChange={(e) => setCurrency(e.target.value)}
+                className="w-full bg-secondary border border-border rounded-lg px-3 py-2 text-sm text-foreground"
+              >
+                {availablePrices.map((p) => (
+                  <option key={p.currency} value={p.currency}>
+                    {p.currency} · {formatCurrency(p.amount, p.currency)}
+                  </option>
+                ))}
+              </select>
+              <p className="text-xs text-muted-foreground mt-1">
+                {t('admin.assignPlan.currencyHint')}
+              </p>
+            </div>
+          )}
 
           <div>
             <label className="text-sm text-muted-foreground block mb-1">{t('admin.assignPlan.startDate')}</label>

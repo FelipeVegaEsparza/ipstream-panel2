@@ -96,6 +96,7 @@ export default async function BillingPage() {
       currency: p.currency,
       interval: p.interval,
       description: p.description,
+      prices: (p.prices || []).map((pp) => ({ currency: pp.currency, amount: pp.amount })),
     }))
 
   return (

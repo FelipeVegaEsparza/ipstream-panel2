@@ -12,7 +12,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
     }
 
-    const { clientId, planId, startDate } = await request.json()
+    const { clientId, planId, startDate, currency: rawCurrency } = await request.json()
 
     if (!clientId || !planId) {
       return NextResponse.json({ error: 'ClientId y PlanId son requeridos' }, { status: 400 })
@@ -44,6 +44,26 @@ export async function POST(request: NextRequest) {
 
     if (!plan || !plan.isActive) {
       return NextResponse.json({ error: 'Plan no encontrado o inactivo' }, { status: 404 })
+    }
+
+    // Moneda de facturación: por defecto la del plan (CLP), pero el admin puede
+    // elegir una de las monedas cargadas en PlanPrice (p. ej. USD, para que el
+    // cliente pueda pagar con PayPal: PayPal no soporta CLP).
+    const requested = typeof rawCurrency === 'string' ? rawCurrency.trim().toUpperCase() : ''
+    let billingCurrency = plan.currency
+    let billingAmount = plan.price
+    if (requested && requested !== plan.currency.toUpperCase()) {
+      const alt = await prisma.planPrice.findUnique({
+        where: { planId_currency: { planId: plan.id, currency: requested } },
+      })
+      if (!alt) {
+        return NextResponse.json(
+          { error: 'Ese plan no tiene precio en la moneda solicitada' },
+          { status: 400 }
+        )
+      }
+      billingCurrency = alt.currency
+      billingAmount = alt.amount
     }
 
     // Usar transacción para asignar plan y crear suscripción
@@ -97,6 +117,7 @@ export async function POST(request: NextRequest) {
           status: SUBSCRIPTION_STATUS.ACTIVE,
           startDate: subscriptionStartDate,
           endDate: subscriptionEndDate,
+          billingCurrency,
         }
       })
 
@@ -108,8 +129,8 @@ export async function POST(request: NextRequest) {
         planId,
         subscriptionStartDate,
         subscriptionEndDate,
-        plan.price,
-        plan.currency,
+        billingAmount,
+        billingCurrency,
         plan.interval as 'monthly' | 'yearly'
       )
 
