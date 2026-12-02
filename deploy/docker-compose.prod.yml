@@ -107,7 +107,7 @@ services:
     restart: always
     depends_on:
       - app
-      - icecast
+      # icecast es opcional: el host del panel solo sirve el dashboard.
     ports:
       - "80:80"
       - "443:443"

@@ -254,8 +254,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      icecast:
-        condition: service_healthy
+      # No depende de icecast: el host del panel puede no hacer streaming.
       audio-bridge:
         condition: service_started
       piper:
