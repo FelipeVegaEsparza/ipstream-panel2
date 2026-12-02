@@ -12,6 +12,18 @@
 
 set -euo pipefail
 
+# Log persistente en el VPS: permite diagnosticar deploys de CI (GitHub no
+# expone los logs del job sin permisos de admin). Se rota a 2000 líneas.
+# /tmp siempre es escribible por el usuario del deploy (CI corre como deploy).
+DEPLOY_LOG="${DEPLOY_LOG:-/tmp/ipstream-deploy.log}"
+if [[ -w /tmp ]]; then
+  touch "$DEPLOY_LOG" 2>/dev/null && exec > >(tee -a "$DEPLOY_LOG") 2>&1 || true
+  if [[ -f "$DEPLOY_LOG" ]] && (( $(wc -l < "$DEPLOY_LOG") > 2000 )); then
+    tail -n 2000 "$DEPLOY_LOG" > "$DEPLOY_LOG.tmp" && mv "$DEPLOY_LOG.tmp" "$DEPLOY_LOG" || true
+  fi
+fi
+echo "===== deploy $(date -Is) IMAGE_TAG=${IMAGE_TAG:-latest} user=$(whoami) ====="
+
 # === Config ===
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$(dirname "$SCRIPT_DIR")")"
