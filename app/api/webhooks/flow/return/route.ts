@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getFlowPaymentStatus } from '@/lib/flow'
 import { markPaymentPaid } from '@/lib/billing-payments'
+import { panelOrigin } from '@/lib/panel-origin'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -34,7 +35,7 @@ async function handle(request: NextRequest) {
     }
   }
 
-  const url = new URL('/dashboard/payments', request.nextUrl.origin)
+  const url = new URL('/dashboard/payments', panelOrigin(request))
   url.searchParams.set('flow', paid ? 'ok' : 'pending')
   return NextResponse.redirect(url, { status: 303 })
 }

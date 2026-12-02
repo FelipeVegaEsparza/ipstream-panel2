@@ -2,20 +2,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getEffectiveClientFromRequest } from '@/lib/getEffectiveClient'
 import { paypalEnabled, isPaypalCurrency, createPaypalOrder } from '@/lib/paypal'
+import { panelOrigin } from '@/lib/panel-origin'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
-
-function panelOrigin(request: NextRequest): string {
-  if (process.env.NEXTAUTH_URL) {
-    try {
-      return new URL(process.env.NEXTAUTH_URL).origin
-    } catch {}
-  }
-  const proto = request.headers.get('x-forwarded-proto') || 'https'
-  const host = request.headers.get('host') || 'localhost:3000'
-  return `${proto}://${host}`
-}
 
 /** Crea una orden de PayPal para un pago pendiente del cliente. */
 export async function POST(request: NextRequest) {
