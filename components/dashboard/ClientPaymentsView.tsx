@@ -62,6 +62,8 @@ interface ClientPaymentsViewProps {
   payments: Payment[]
   paypalEnabled?: boolean
   paypalCurrencies?: string[]
+  flowEnabled?: boolean
+  flowCurrencies?: string[]
 }
 
 export function ClientPaymentsView({
@@ -69,6 +71,8 @@ export function ClientPaymentsView({
   payments,
   paypalEnabled = false,
   paypalCurrencies = [],
+  flowEnabled = false,
+  flowCurrencies = [],
 }: ClientPaymentsViewProps) {
   const { t, locale } = useDashboardI18n()
   const [paying, setPaying] = useState<string | null>(null)
@@ -95,6 +99,14 @@ export function ClientPaymentsView({
     } else if (mode === 'cancel') {
       window.history.replaceState({}, '', '/dashboard/payments')
     }
+
+    // Retorno de Flow: /api/webhooks/flow/return ya confirmó y redirige con
+    // ?flow=ok|pending. Solo se informa al usuario y se limpia la URL.
+    const flow = params.get('flow')
+    if (flow) {
+      window.alert(flow === 'ok' ? t('payments.completed') : t('payments.couldNotComplete'))
+      window.history.replaceState({}, '', '/dashboard/payments')
+    }
   }, [])
 
   async function payWithPaypal(paymentId: string) {
@@ -109,6 +121,24 @@ export function ClientPaymentsView({
       if (!res.ok) throw new Error(data.error || t('payments.startError'))
       if (!data.approvalUrl) throw new Error(t('payments.noApprovalUrl'))
       window.location.href = data.approvalUrl
+    } catch (err) {
+      window.alert((err as Error).message)
+      setPaying(null)
+    }
+  }
+
+  async function payWithFlow(paymentId: string) {
+    setPaying(paymentId)
+    try {
+      const res = await fetch('/api/checkout/flow', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paymentId }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || t('payments.startError'))
+      if (!data.redirectUrl) throw new Error(t('payments.noApprovalUrl'))
+      window.location.href = data.redirectUrl
     } catch (err) {
       window.alert((err as Error).message)
       setPaying(null)
@@ -209,6 +239,8 @@ export function ClientPaymentsView({
         return t('payments.method.manual')
       case 'paypal':
         return t('payments.method.paypal')
+      case 'flow':
+        return t('payments.method.flow')
       default:
         return t('payments.method.other')
     }
@@ -326,6 +358,19 @@ export function ClientPaymentsView({
                   </div>
 
                   <div className="flex items-center gap-2">
+                    {(payment.status === 'pending' || payment.status === 'failed') &&
+                      flowEnabled &&
+                      flowCurrencies.includes(payment.currency) && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => payWithFlow(payment.id)}
+                          disabled={paying === payment.id}
+                          className="border-border hover:bg-secondary"
+                        >
+                          {paying === payment.id ? t('payments.redirecting') : t('payments.flow')}
+                        </Button>
+                      )}
                     {(payment.status === 'pending' || payment.status === 'failed') &&
                       paypalEnabled &&
                       paypalCurrencies.includes(payment.currency) && (

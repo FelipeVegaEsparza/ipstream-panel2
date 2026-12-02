@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation'
 import { getEffectiveClient } from '@/lib/getEffectiveClient'
 import { ClientPaymentsView } from '@/components/dashboard/ClientPaymentsView'
 import { paypalEnabled, PAYPAL_CURRENCIES } from '@/lib/paypal'
+import { flowEnabled } from '@/lib/flow'
 import { getDashboardLocale } from '@/lib/dashboard-locale-server'
 import { dashboardT } from '@/lib/dashboard-i18n'
 
@@ -78,6 +79,8 @@ export default async function PaymentsPage() {
       payments={payments}
       paypalEnabled={paypalEnabled()}
       paypalCurrencies={PAYPAL_CURRENCIES}
+      flowEnabled={await flowEnabled()}
+      flowCurrencies={['CLP']}
     />
   )
 }

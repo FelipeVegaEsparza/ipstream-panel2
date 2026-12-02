@@ -882,6 +882,11 @@ model AppConfig {
   // Programa de referidos: tasa de conversión CLP por 1 USD (para recompensas).
   referralFxUsdClp     Float?
 
+  // Pagos con Flow (pasarela chilena, CLP). Credenciales encriptadas.
+  flowApiKeyEnc        String? @db.Text // API key de Flow (AES-256-GCM)
+  flowSecretKeyEnc     String? @db.Text // Secret key de Flow (AES-256-GCM)
+  flowEnv              String  @default("sandbox") // "sandbox" | "production"
+
   @@map("app_config")
 }
 

@@ -6,6 +6,7 @@ import { invalidateClientSitesConfig } from '@/lib/client-sites-config'
 import { getElevenLabsConfig, invalidateElevenLabsConfig } from '@/lib/elevenlabs-config'
 import { getFishAudioConfig, invalidateFishAudioConfig, parseFishVoiceCatalog } from '@/lib/fish-audio-config'
 import { getDeepSeekConfig, invalidateDeepSeekConfig } from '@/lib/deepseek-config'
+import { getFlowConfig, invalidateFlowConfig, normalizeFlowEnv } from '@/lib/flow-config'
 import { validFishAudioModel } from '@/lib/fish-audio-models'
 import { ELEVENLABS_MODELS } from '@/lib/elevenlabs-models'
 import { parseVoiceCatalog } from '@/lib/elevenlabs-voices'
@@ -25,10 +26,11 @@ export async function GET() {
       })
     }
 
-    const [eleven, fish, deepseek] = await Promise.all([
+    const [eleven, fish, deepseek, flow] = await Promise.all([
       getElevenLabsConfig(),
       getFishAudioConfig(),
       getDeepSeekConfig(),
+      getFlowConfig(),
     ])
 
     // Config de sitios: valor efectivo (DB o env). El token nunca se devuelve.
@@ -59,6 +61,9 @@ export async function GET() {
       fishAudioDirection: fish.direction,
       deepseekKeySet: deepseek.configured,
       deepseekKeySource: deepseek.source,
+      flowConfigured: flow.enabled,
+      flowKeySource: flow.source,
+      flowEnv: flow.env,
       referralFxUsdClp: config.referralFxUsdClp ?? '',
     })
   } catch (error) {
@@ -104,6 +109,10 @@ export async function PUT(request: NextRequest) {
       fishAudioDirection,
       deepseekApiKey,
       clearDeepSeekApiKey,
+      flowApiKey,
+      flowSecretKey,
+      clearFlowKeys,
+      flowEnv,
       referralFxUsdClp,
     } = body
 
@@ -246,6 +255,19 @@ export async function PUT(request: NextRequest) {
       fishVoicesValue = JSON.stringify(parseFishVoiceCatalog(JSON.stringify(fishAudioVoices)))
     }
 
+    let flowData: Record<string, unknown> = {}
+    if (clearFlowKeys === true) {
+      flowData = { flowApiKeyEnc: null, flowSecretKeyEnc: null }
+    } else {
+      const rawKey = typeof flowApiKey === 'string' ? flowApiKey.trim() : ''
+      const rawSecret = typeof flowSecretKey === 'string' ? flowSecretKey.trim() : ''
+      if (rawKey) flowData = { ...flowData, flowApiKeyEnc: encrypt(rawKey) }
+      if (rawSecret) flowData = { ...flowData, flowSecretKeyEnc: encrypt(rawSecret) }
+    }
+    if (flowEnv !== undefined) {
+      flowData = { ...flowData, flowEnv: normalizeFlowEnv(String(flowEnv)) }
+    }
+
     const ttsData = {
       ...(providerValue ? { ttsProvider: providerValue } : {}),
       ...(fishKeyUpdate || {}),
@@ -293,6 +315,7 @@ export async function PUT(request: NextRequest) {
           ...sitesData,
           ...elevenLabsData,
           ...ttsData,
+          ...flowData,
           ...(referralFxUpdate || {}),
         },
       })
@@ -306,6 +329,7 @@ export async function PUT(request: NextRequest) {
           ...sitesData,
           ...elevenLabsData,
           ...ttsData,
+          ...flowData,
           ...(referralFxUpdate || {}),
         },
       })
@@ -315,10 +339,12 @@ export async function PUT(request: NextRequest) {
     invalidateElevenLabsConfig()
     invalidateFishAudioConfig()
     invalidateDeepSeekConfig()
-    const [eleven, fish, deepseek] = await Promise.all([
+    invalidateFlowConfig()
+    const [eleven, fish, deepseek, flow] = await Promise.all([
       getElevenLabsConfig(),
       getFishAudioConfig(),
       getDeepSeekConfig(),
+      getFlowConfig(),
     ])
 
     return NextResponse.json({
@@ -348,6 +374,9 @@ export async function PUT(request: NextRequest) {
       fishAudioDirection: fish.direction,
       deepseekKeySet: deepseek.configured,
       deepseekKeySource: deepseek.source,
+      flowConfigured: flow.enabled,
+      flowKeySource: flow.source,
+      flowEnv: flow.env,
       referralFxUsdClp: config.referralFxUsdClp ?? '',
     })
   } catch (error) {

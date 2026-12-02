@@ -6,6 +6,7 @@ import { LoginBackgroundSettings } from '@/components/admin/LoginBackgroundSetti
 import { ClientSitesSettings } from '@/components/admin/ClientSitesSettings'
 import { VoiceSettings } from '@/components/admin/VoiceSettings'
 import { DeepSeekSettings } from '@/components/admin/DeepSeekSettings'
+import { FlowSettings } from '@/components/admin/FlowSettings'
 import { PanelLogoManager } from '@/components/admin/PanelLogoManager'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { getLoginBackground } from '@/lib/login-background'
@@ -47,7 +48,7 @@ export default async function SettingsPage() {
       </div>
 
       <Tabs defaultValue="system" className="space-y-6">
-        <TabsList className="grid w-full grid-cols-6 bg-card border-border">
+        <TabsList className="grid w-full grid-cols-7 bg-card border-border">
           <TabsTrigger value="system" className="data-[state=active]:bg-brand">
             {t('admin.settings.tabSystem')}
           </TabsTrigger>
@@ -65,6 +66,9 @@ export default async function SettingsPage() {
           </TabsTrigger>
           <TabsTrigger value="login" className="data-[state=active]:bg-brand">
             {t('admin.settings.tabLogin')}
+          </TabsTrigger>
+          <TabsTrigger value="payments" className="data-[state=active]:bg-brand">
+            {t('admin.settings.tabPayments')}
           </TabsTrigger>
         </TabsList>
 
@@ -91,6 +95,12 @@ export default async function SettingsPage() {
         <TabsContent value="login" className="space-y-6">
           <div className="card max-w-2xl">
             <LoginBackgroundSettings currentMedia={currentLoginMedia} />
+          </div>
+        </TabsContent>
+
+        <TabsContent value="payments" className="space-y-6">
+          <div className="max-w-3xl">
+            <FlowSettings />
           </div>
         </TabsContent>
       </Tabs>
