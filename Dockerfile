@@ -20,6 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         tini \
         curl \
         ffmpeg \
+        default-mysql-client \
     && rm -rf /var/lib/apt/lists/*
 
 # ---------- 1. Dependencias (con caché de layers — requiere BuildKit) ----------

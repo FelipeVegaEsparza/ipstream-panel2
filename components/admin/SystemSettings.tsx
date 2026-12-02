@@ -6,7 +6,7 @@ import { useState, useEffect } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Server, Users, FileText, Clock, Save, Newspaper } from 'lucide-react'
+import { Server, Users, FileText, Clock, Save, Newspaper, Database, Download } from 'lucide-react'
 import { useDashboardI18n } from '@/components/providers/DashboardI18nProvider'
 
 interface SystemStats {
@@ -27,7 +27,16 @@ export function SystemSettings({ stats }: SystemSettingsProps) {
   const [adminNotifyEmail, setAdminNotifyEmail] = useState('')
   const [referralFx, setReferralFx] = useState('')
   const [loading, setLoading] = useState(false)
+  const [downloadingBackup, setDownloadingBackup] = useState(false)
   const [initialLoading, setInitialLoading] = useState(true)
+
+  const handleDownloadBackup = () => {
+    setDownloadingBackup(true)
+    // La ruta responde con Content-Disposition: attachment, así que el
+    // navegador descarga el archivo sin abandonar la página.
+    window.location.href = '/api/admin/backup/mysql'
+    window.setTimeout(() => setDownloadingBackup(false), 12000)
+  }
 
   useEffect(() => {
     const fetchConfig = async () => {
@@ -209,6 +218,30 @@ export function SystemSettings({ stats }: SystemSettingsProps) {
               {loading ? t('common.saving') : t('admin.systemSettings.save')}
             </Button>
           </div>
+        </CardContent>
+      </Card>
+
+      {/* Respaldos de la base */}
+      <Card className="bg-card border-border">
+        <CardHeader>
+          <CardTitle className="text-foreground flex items-center gap-2">
+            <Database className="h-5 w-5" />
+            {t('admin.systemSettings.backupTitle')}
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="text-sm text-muted-foreground mb-3">
+            {t('admin.systemSettings.backupHint')}
+          </p>
+          <Button
+            onClick={handleDownloadBackup}
+            disabled={downloadingBackup}
+            variant="outline"
+            className="border-border hover:bg-secondary"
+          >
+            <Download className="h-4 w-4 mr-2" />
+            {downloadingBackup ? t('admin.systemSettings.backupDownloading') : t('admin.systemSettings.backupButton')}
+          </Button>
         </CardContent>
       </Card>
     </div>
