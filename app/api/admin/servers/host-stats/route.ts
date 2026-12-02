@@ -3,13 +3,22 @@
 // =====================================================
 // Consulta /api/admin/host-stats de cada agente de streaming (CPU, RAM,
 // disco, uptime, contenedores) para mostrarlos en el monitor por servidor.
+// El host del panel ya no corre el agente: para ese servidor las stats se leen
+// del propio host (ver lib/local-host-stats.ts).
 
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getServerTargetAny } from '@/lib/streaming-servers'
+import { getLocalHostStats } from '@/lib/local-host-stats'
 import { getSession } from '@/lib/session'
 
 export const dynamic = 'force-dynamic'
+
+/** ¿Este servidor es el host donde corre el panel? (agente local / legacy) */
+function isPanelHost(server: { baseUrl: string; sshHost: string | null }): boolean {
+  if (!server.sshHost) return true
+  return /\/\/(agent|localhost|127\.0\.0\.1)(:|\/|$)/.test(server.baseUrl)
+}
 
 export async function GET() {
   const session = await getSession()
@@ -37,6 +46,16 @@ export async function GET() {
           stats = null
         }
       }
+
+      // Host del panel sin agente: se leen las stats del propio host.
+      if (!stats && isPanelHost(s)) {
+        try {
+          stats = { ...(await getLocalHostStats()), local: true }
+        } catch {
+          stats = null
+        }
+      }
+
       return { serverId: s.id, name: s.name, type: s.type, online: !!stats, stats }
     })
   )
