@@ -91,6 +91,26 @@
   color: var(--ipp-steel);
 }
 
+.dark [data-slot="whatsapp"] {
+  background: rgba(37, 211, 102, 0.08);
+  border-color: rgba(37, 211, 102, 0.4);
+  color: var(--ipp-text);
+  border-radius: 4px;
+  font-family: var(--ipp-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 0.8125rem;
+}
+
+.dark [data-slot="whatsapp"]:hover {
+  background: rgba(37, 211, 102, 0.14);
+  border-color: rgba(37, 211, 102, 0.65);
+}
+
+.dark [data-slot="whatsapp-note"] {
+  color: var(--ipp-steel);
+}
+
 .dark [data-slot="shield"] svg {
   color: var(--ipp-signal);
 }
