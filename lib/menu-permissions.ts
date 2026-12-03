@@ -40,6 +40,19 @@ export async function getGloballyHiddenMenuItems(): Promise<Set<MenuItemKey>> {
 }
 
 /**
+ * Secciones del dashboard que solo tienen sentido con IA en vivo habilitada
+ * (locutor automático, especiales locutados, cápsulas generadas con IA y el
+ * consumo de caracteres). Si el plan no incluye IA se ocultan del menú.
+ */
+const AI_MENU_KEYS: MenuItemKey[] = [
+  'streaming-locutor-ia',
+  'streaming-especiales',
+  'streaming-info-capsules',
+  'streaming-news-capsules',
+  'ai-usage',
+]
+
+/**
  * Keys de menú que se ocultan automáticamente según los servicios del plan.
  * - 'radio' → oculta toda la sección Televisión
  * - 'tv'    → oculta toda la sección Radio
@@ -86,10 +99,14 @@ async function computeMenuEntry(clientId: string): Promise<MenuCacheEntry> {
   try {
     const client = await prisma.client.findUnique({
       where: { id: clientId },
-      select: { plan: { select: { services: true, menuHiddenKeys: true } } },
+      select: { plan: { select: { services: true, menuHiddenKeys: true, aiLiveEnabled: true } } },
     })
     const services = client?.plan?.services || 'both'
     for (const k of planHiddenKeys(services)) disabled.add(k)
+    // Sin IA en vivo no se muestran las secciones que solo generan con IA.
+    if (client?.plan && !client.plan.aiLiveEnabled) {
+      for (const k of AI_MENU_KEYS) disabled.add(k)
+    }
     // Ocultar items puntuales definidos en el plan
     if (client?.plan?.menuHiddenKeys) {
       try {

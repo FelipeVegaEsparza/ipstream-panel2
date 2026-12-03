@@ -56,6 +56,16 @@ export default function JinglesPage() {
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const [savingEdit, setSavingEdit] = useState(false)
   const [aiOpen, setAiOpen] = useState(false)
+  const [aiEnabled, setAiEnabled] = useState(false)
+
+  // La generación de jingles con IA depende del plan (IA en vivo). Si el plan
+  // no la incluye, se oculta el botón.
+  useEffect(() => {
+    fetch('/api/dashboard/streaming/ai/config', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setAiEnabled(Boolean(d?.aiEnabled)))
+      .catch(() => undefined)
+  }, [])
 
   const load = async () => {
     try {
@@ -213,13 +223,15 @@ export default function JinglesPage() {
             {t('streaming.jingles.subtitle')}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setAiOpen(true)}
-          className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:opacity-90"
-        >
-          {t('streaming.jingles.createAi')}
-        </button>
+        {aiEnabled && (
+          <button
+            type="button"
+            onClick={() => setAiOpen(true)}
+            className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+          >
+            {t('streaming.jingles.createAi')}
+          </button>
+        )}
       </div>
 
       {/* Config card */}
