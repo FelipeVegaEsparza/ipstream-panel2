@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Pause, Play, Sparkles, Trash2, Upload } from 'lucide-react'
 import { showToast } from '@/components/ui/toast'
 import { JingleAiModal } from '@/app/dashboard/streaming/jingles/JingleAiModal'
@@ -44,6 +44,16 @@ export function PlaylistAudioSlot({
   const [uploading, setUploading] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [aiOpen, setAiOpen] = useState(false)
+  // La generación con IA depende del plan (IA en vivo). Si no está incluida,
+  // se ocultan los botones y el modal.
+  const [aiEnabled, setAiEnabled] = useState(false)
+
+  useEffect(() => {
+    fetch('/api/dashboard/streaming/ai/config', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setAiEnabled(Boolean(d?.aiEnabled)))
+      .catch(() => undefined)
+  }, [])
   const [playing, setPlaying] = useState(false)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
@@ -176,14 +186,16 @@ export function PlaylistAudioSlot({
           >
             Reemplazar
           </button>
-          <button
-            type="button"
-            onClick={() => setAiOpen(true)}
-            disabled={uploading}
-            className="inline-flex items-center gap-1 text-[11px] text-brand hover:underline disabled:opacity-50"
-          >
-            <Sparkles className="h-3 w-3" /> IA
-          </button>
+          {aiEnabled && (
+            <button
+              type="button"
+              onClick={() => setAiOpen(true)}
+              disabled={uploading}
+              className="inline-flex items-center gap-1 text-[11px] text-brand hover:underline disabled:opacity-50"
+            >
+              <Sparkles className="h-3 w-3" /> IA
+            </button>
+          )}
           <button
             type="button"
             onClick={remove}
@@ -203,14 +215,16 @@ export function PlaylistAudioSlot({
           >
             <Upload className="h-3.5 w-3.5" /> {uploading ? 'Subiendo...' : 'Subir audio'}
           </button>
-          <button
-            type="button"
-            onClick={() => setAiOpen(true)}
-            disabled={uploading}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-brand/30 bg-brand/10 px-3 py-1.5 text-[12px] text-brand hover:bg-brand/20 disabled:opacity-50"
-          >
-            <Sparkles className="h-3.5 w-3.5" /> Crear con IA
-          </button>
+          {aiEnabled && (
+            <button
+              type="button"
+              onClick={() => setAiOpen(true)}
+              disabled={uploading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-brand/30 bg-brand/10 px-3 py-1.5 text-[12px] text-brand hover:bg-brand/20 disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5" /> Crear con IA
+            </button>
+          )}
         </div>
       )}
 
@@ -222,7 +236,7 @@ export function PlaylistAudioSlot({
         onChange={upload}
       />
 
-      {aiOpen && (
+      {aiOpen && aiEnabled && (
         <JingleAiModal
           open={aiOpen}
           kind={kind}

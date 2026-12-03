@@ -207,7 +207,7 @@ export function LiveConsole({
         </div>
 
         <div className={isFullscreen ? 'flex min-h-0 flex-col gap-2 overflow-y-auto' : 'flex flex-col gap-3'}>
-          <SpecialsPanel onAdd={live.player.addToPlaylist} />
+          {aiEnabled && <SpecialsPanel onAdd={live.player.addToPlaylist} />}
           <JinglesPanel onAdd={live.player.addToPlaylist} />
           <CapsulesPanel onAdd={live.player.addToPlaylist} />
         </div>
