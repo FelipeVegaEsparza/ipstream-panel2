@@ -12,6 +12,7 @@ import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useDashboardI18n } from '@/components/providers/DashboardI18nProvider'
 import { PlaylistAudioSlot, type PlaylistAudio } from '@/components/dashboard/streaming/playlists/PlaylistAudioSlot'
+import { shufflePlaylistTracks } from '@/lib/playlist-shuffle'
 
 interface Track {
   id: string
@@ -93,6 +94,7 @@ export default function PlaylistEditorPage() {
   const [capsules, setCapsules] = useState<Array<{ id: string; title: string; description: string | null; category: { name: string } | null }>>([])
   const [loadingCapsules, setLoadingCapsules] = useState(false)
   const [addingCapsuleId, setAddingCapsuleId] = useState<string | null>(null)
+  const [showAutoOrderModal, setShowAutoOrderModal] = useState(false)
 
   const togglePlay = (id: string, title: string) => {
     if (playingId === id) {
@@ -316,22 +318,54 @@ export default function PlaylistEditorPage() {
     setDragOverIdx(null)
   }
 
-  const saveOrder = async () => {
-    if (!playlist) return
+  const saveOrder = async (trackIds?: string[]): Promise<boolean> => {
+    if (!playlist) return false
+    const ids = trackIds ?? playlist.entries.map((e) => e.trackId)
     setSavingOrder(true)
     try {
       const res = await fetch(`/api/dashboard/streaming/playlists/${id}/reorder`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trackIds: playlist.entries.map((e) => e.trackId) }),
+        body: JSON.stringify({ trackIds: ids }),
       })
       if (!res.ok) throw new Error(t('streaming.playlistDetail.saveOrderError'))
-      setLoadedTrackIds(playlist.entries.map((e) => e.trackId).join(','))
+      setLoadedTrackIds(ids.join(','))
+      return true
     } catch (err: any) {
       showToast({ type: 'info', title: err.message })
       await load()
+      return false
     } finally {
       setSavingOrder(false)
+    }
+  }
+
+  const applyAutoOrder = async () => {
+    if (!playlist) return
+    setShowAutoOrderModal(false)
+
+    const result = shufflePlaylistTracks(playlist.entries, {
+      artistOf: (entry) => entry.artist,
+      isFixed: (entry) => Boolean(entry.capsuleId),
+    })
+    const nextEntries = result.items.map((entry, index) => ({ ...entry, order: index + 1 }))
+    setPlaylist({ ...playlist, entries: nextEntries })
+
+    const saved = await saveOrder(nextEntries.map((entry) => entry.trackId))
+    if (!saved) return
+
+    if (result.conflicts > 0) {
+      showToast({
+        type: 'warning',
+        title: t('streaming.playlistDetail.autoOrderConflict'),
+        description: t('streaming.playlistDetail.autoOrderConflictHint'),
+      })
+    } else {
+      showToast({
+        type: 'success',
+        title: t('streaming.playlistDetail.autoOrderSaved'),
+        description: t('streaming.playlistDetail.autoOrderSavedHint'),
+      })
     }
   }
 
@@ -352,6 +386,7 @@ export default function PlaylistEditorPage() {
   const selectableTracks = folderLibrary.filter((t) => !inPlaylistIds.has(t.id))
   const allSelected = selectableTracks.length > 0 && selectableTracks.every((t) => selectedTrackIds.has(t.id))
   const orderChanged = loadedTrackIds && loadedTrackIds !== playlist.entries.map((e) => e.trackId).join(',')
+  const songCount = playlist.entries.filter((entry) => !entry.capsuleId).length
 
   return (
     <div className="space-y-6">
@@ -484,13 +519,21 @@ export default function PlaylistEditorPage() {
           <div className="flex gap-2">
             {orderChanged && (
               <button
-                onClick={saveOrder}
+                onClick={() => void saveOrder()}
                 disabled={savingOrder}
                 className="px-3 py-1.5 bg-green-600 hover:bg-green-700 disabled:bg-green-800 text-white text-sm rounded"
               >
                 {savingOrder ? t('streaming.playlistDetail.saving') : t('streaming.playlistDetail.saveOrder')}
               </button>
             )}
+            <button
+              onClick={() => setShowAutoOrderModal(true)}
+              disabled={savingOrder || songCount < 3}
+              title={songCount < 3 ? t('streaming.playlistDetail.autoOrderDisabled') : t('streaming.playlistDetail.autoOrder')}
+              className="px-3 py-1.5 bg-secondary hover:bg-secondary text-foreground text-sm rounded disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {t('streaming.playlistDetail.autoOrder')}
+            </button>
             <button
               onClick={() => {
                 setShowAdd(!showAdd)
@@ -670,6 +713,47 @@ export default function PlaylistEditorPage() {
                     </div>
                   ))
                 )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {showAutoOrderModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div className="absolute inset-0 bg-black/60" onClick={() => setShowAutoOrderModal(false)} />
+            <div className="relative w-full max-w-md rounded-container border border-border bg-card p-5">
+              <h3 className="text-lg font-semibold text-foreground">
+                {t('streaming.playlistDetail.autoOrderTitle')}
+              </h3>
+              <p className="mt-2 text-sm text-muted-foreground">
+                {t('streaming.playlistDetail.autoOrderDescription')}
+              </p>
+              <div className="mt-4 rounded-lg border border-yellow-500/30 bg-yellow-500/10 p-3">
+                <p className="text-sm text-foreground">
+                  {t('streaming.playlistDetail.autoOrderAiWarning')}
+                </p>
+                <Link
+                  href="/dashboard/streaming/locutor-ia"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-1 inline-block text-xs font-medium text-brand hover:underline"
+                >
+                  {t('streaming.playlistDetail.autoOrderGoToAi')}
+                </Link>
+              </div>
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  onClick={() => setShowAutoOrderModal(false)}
+                  className="px-4 py-2 bg-secondary hover:bg-secondary text-foreground rounded-lg text-sm"
+                >
+                  {t('common.cancel')}
+                </button>
+                <button
+                  onClick={() => void applyAutoOrder()}
+                  className="px-4 py-2 bg-brand text-white rounded-lg text-sm font-medium"
+                >
+                  {t('streaming.playlistDetail.autoOrderConfirm')}
+                </button>
               </div>
             </div>
           </div>
