@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { showToast } from '@/components/ui/toast'
 import { SparklesIcon, PlusIcon, Trash2Icon, PlayIcon, SaveIcon } from 'lucide-react'
@@ -9,6 +9,12 @@ import { TTS_QUALITY_PRESETS } from '@/lib/tts-quality'
 import { AiCreditsCard } from '@/components/dashboard/AiCreditsCard'
 import { EffectPreviewButton } from '@/components/sound-effects/EffectPreviewButton'
 import { useDashboardI18n } from '@/components/providers/DashboardI18nProvider'
+import {
+  AutoDjProgressModal,
+  EMPTY_APPLY_STATE,
+  type AutoDjApplyStage,
+  type AutoDjApplyState,
+} from './AutoDjProgressModal'
 
 interface Config {
   enabled: boolean
@@ -35,6 +41,12 @@ const input =
   'w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-brand focus:outline-none'
 
 const INTERVALS = [0, 15, 30, 60, 120, 180, 240]
+
+function errorMessage(err: unknown, fallback: string): string {
+  if (err instanceof DOMException && err.name === 'TimeoutError') return fallback
+  return err instanceof Error && err.message ? err.message : fallback
+}
+
 function VoiceRow({
   voice,
   selected,
@@ -86,6 +98,9 @@ export function LocutorIaSettings() {
   const [applying, setApplying] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [applyMessage, setApplyMessage] = useState<string | null>(null)
+  const [applyState, setApplyState] = useState<AutoDjApplyState>(EMPTY_APPLY_STATE)
+  // Evita que la restauración del modal pise una aplicación recién lanzada.
+  const applyStartedRef = useRef(false)
 
   const load = async () => {
     try {
@@ -110,7 +125,7 @@ export function LocutorIaSettings() {
 
   useEffect(() => { void load() }, [])
 
-  const save = async (): Promise<boolean> => {
+  const save = async (options: { silent?: boolean } = {}): Promise<boolean> => {
     setSaving(true)
     setError(null)
     try {
@@ -118,6 +133,7 @@ export function LocutorIaSettings() {
       const res = await fetch('/api/dashboard/streaming/ai/config', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(20_000),
         body: JSON.stringify({
           enabled,
           every,
@@ -133,14 +149,21 @@ export function LocutorIaSettings() {
       if (!res.ok) throw new Error(data?.message || data?.error || t('streaming.locutor.saveError'))
       setConfig(data)
       setPhrases(Array.isArray(data.phrases) && data.phrases.length ? data.phrases : clean)
-      showToast({ type: 'success', title: t('streaming.locutor.saveSuccess') })
+      if (!options.silent) {
+        showToast({ type: 'success', title: t('streaming.locutor.saveSuccess') })
+      }
       return true
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('streaming.locutor.saveError'))
+      setError(errorMessage(err, t('streaming.locutor.saveError')))
       return false
     } finally {
       setSaving(false)
     }
+  }
+
+  const closeApplyModal = () => {
+    if (applyState.phase === 'saving' || applyState.phase === 'running') return
+    setApplyState(EMPTY_APPLY_STATE)
   }
 
   const applyAutoDj = async () => {
@@ -151,24 +174,237 @@ export function LocutorIaSettings() {
     setApplying(true)
     setError(null)
     setApplyMessage(null)
+    applyStartedRef.current = true
+    setApplyState({ ...EMPTY_APPLY_STATE, open: true, phase: 'saving' })
+
+    const saved = await save({ silent: true })
+    if (!saved) {
+      setApplyState((prev) => ({
+        ...prev,
+        phase: 'error',
+        failedAt: 'save',
+        message: t('streaming.locutor.saveError'),
+      }))
+      setApplying(false)
+      return
+    }
+
+    setApplyState((prev) => ({ ...prev, phase: 'running', stage: 'preparing' }))
+
     try {
-      const saved = await save()
-      if (!saved) return
       const res = await fetch('/api/dashboard/streaming/ai/autodj', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: '{}',
+        body: JSON.stringify({ every }),
+        signal: AbortSignal.timeout(30_000),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.message || data?.error || t('streaming.locutor.autodjError'))
-      setApplyMessage(data.message || t('streaming.locutor.autodjUpdated'))
-      showToast({ type: 'success', title: data.message || t('streaming.locutor.autodjUpdated') })
+      const job = data?.job
+      if (!job?.id) throw new Error(t('streaming.locutor.autodjError'))
+
+      const phase: AutoDjApplyState['phase'] =
+        job.status === 'done' ? 'done' : job.status === 'error' ? 'error' : 'running'
+      const stage: AutoDjApplyStage =
+        job.stage === 'generating' || job.stage === 'promoting' || job.stage === 'done'
+          ? job.stage
+          : 'preparing'
+
+      setApplyState({
+        open: true,
+        phase,
+        jobId: job.id,
+        playlistName: job.playlistName ?? null,
+        total: Number(job.total) || 0,
+        completed: Number(job.completed) || 0,
+        stage,
+        generated: Number(job.generated) || 0,
+        message: job.error ?? null,
+        failedAt: phase === 'error' ? 'job' : null,
+        notice: null,
+      })
+      if (phase === 'error') {
+        setApplying(false)
+      } else if (phase === 'done') {
+        setApplyMessage(job.message || t('streaming.locutor.autodjUpdated'))
+        showToast({ type: 'success', title: t('streaming.locutor.autodjUpdated') })
+        setApplying(false)
+        void load()
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('streaming.locutor.autodjError'))
-    } finally {
+      const message = errorMessage(err, t('streaming.locutor.autodjError'))
+      setError(message)
+      setApplyState((prev) => ({
+        ...prev,
+        phase: 'error',
+        failedAt: 'job',
+        message,
+      }))
       setApplying(false)
     }
   }
+
+  // Polling del trabajo de generación (corre en segundo plano en el servidor).
+  useEffect(() => {
+    if (!applyState.open || applyState.phase !== 'running' || !applyState.jobId) return
+    const jobId = applyState.jobId
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let misses = 0
+
+    const tick = async () => {
+      try {
+        const res = await fetch(
+          `/api/dashboard/streaming/ai/autodj?jobId=${encodeURIComponent(jobId)}`,
+          { cache: 'no-store' }
+        )
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          if (res.status >= 400 && res.status < 500) {
+            if (cancelled) return
+            const message = data?.message || data?.error || t('streaming.locutor.autodjError')
+            setError(message)
+            setApplyState((prev) => ({
+              ...prev,
+              phase: 'error',
+              failedAt: 'job',
+              notice: null,
+              message,
+            }))
+            setApplying(false)
+            return
+          }
+          throw new Error('poll_failed')
+        }
+        misses = 0
+        if (cancelled) return
+
+        const job = data?.job
+        if (!job) {
+          const message = t('streaming.locutor.progressLost')
+          setError(message)
+          setApplyState((prev) => ({
+            ...prev,
+            phase: 'error',
+            failedAt: 'job',
+            notice: null,
+            message,
+          }))
+          setApplying(false)
+          return
+        }
+
+        const stage: AutoDjApplyStage =
+          job.stage === 'generating' || job.stage === 'promoting' || job.stage === 'done'
+            ? job.stage
+            : 'preparing'
+
+        if (job.status === 'done') {
+          setApplyState((prev) => ({
+            ...prev,
+            phase: 'done',
+            stage: 'done',
+            total: Number(job.total) || prev.total,
+            completed: Number(job.completed) || prev.completed,
+            generated: Number(job.generated) || 0,
+            message: job.message ?? null,
+            notice: null,
+          }))
+          setApplyMessage(job.message || t('streaming.locutor.autodjUpdated'))
+          showToast({ type: 'success', title: t('streaming.locutor.autodjUpdated') })
+          setApplying(false)
+          void load()
+          return
+        }
+
+        if (job.status === 'error') {
+          const message = job.error || t('streaming.locutor.autodjError')
+          setError(message)
+          setApplyState((prev) => ({
+            ...prev,
+            phase: 'error',
+            failedAt: 'job',
+            stage,
+            notice: null,
+            message,
+          }))
+          setApplying(false)
+          return
+        }
+
+        setApplyState((prev) => ({
+          ...prev,
+          stage,
+          total: Number(job.total) || prev.total,
+          completed: Number(job.completed) || 0,
+          generated: Number(job.generated) || 0,
+          notice: null,
+        }))
+        timer = setTimeout(() => void tick(), 1500)
+      } catch {
+        if (cancelled) return
+        misses += 1
+        setApplyState((prev) => ({ ...prev, notice: 'network' }))
+        // La generación sigue en el servidor: reintentamos sin cortar el modal.
+        timer = setTimeout(() => void tick(), misses > 5 ? 5000 : 2000)
+      }
+    }
+
+    timer = setTimeout(() => void tick(), 700)
+    return () => {
+      cancelled = true
+      if (timer) clearTimeout(timer)
+    }
+  }, [applyState.open, applyState.phase, applyState.jobId, t])
+
+  // Restaura el modal si se recargó la página mientras la generación seguía.
+  useEffect(() => {
+    let cancelled = false
+    const restore = async () => {
+      try {
+        const res = await fetch('/api/dashboard/streaming/ai/autodj', { cache: 'no-store' })
+        if (!res.ok) return
+        const data = await res.json().catch(() => ({}))
+        const job = data?.job
+        if (cancelled || applyStartedRef.current) return
+        if (!job?.id || job.status !== 'running') return
+        setApplying(true)
+        setApplyState({
+          open: true,
+          phase: 'running',
+          jobId: job.id,
+          playlistName: job.playlistName ?? null,
+          total: Number(job.total) || 0,
+          completed: Number(job.completed) || 0,
+          stage:
+            job.stage === 'generating' || job.stage === 'promoting' ? job.stage : 'preparing',
+          generated: Number(job.generated) || 0,
+          message: null,
+          failedAt: null,
+          notice: null,
+        })
+      } catch {
+        // Sin trabajo en curso (o sin conexión): no mostramos nada.
+      }
+    }
+    void restore()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Aviso del navegador si intentan cerrar/recargar con la generación en curso.
+  useEffect(() => {
+    if (!applyState.open || (applyState.phase !== 'saving' && applyState.phase !== 'running')) {
+      return
+    }
+    const handler = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handler)
+    return () => window.removeEventListener('beforeunload', handler)
+  }, [applyState.open, applyState.phase])
 
   const voiceOptions = config?.voices ?? []
   const femaleVoices = voiceOptions.filter((voice) => voice.gender === 'female')
@@ -469,6 +705,8 @@ export function LocutorIaSettings() {
           {t('streaming.locutor.goConsole')}
         </Link>
       </section>
+
+      <AutoDjProgressModal state={applyState} onClose={closeApplyModal} />
     </div>
   )
 }

@@ -2,19 +2,47 @@
 // /api/dashboard/streaming/ai/autodj
 // Presentador IA del AutoDJ: prepara las locuciones de una playlist (por
 // defecto la activa) en su propio set, sin borrar las de las demás.
+//
+// La generación corre en segundo plano (puede tardar varios minutos). El POST
+// devuelve un jobId y el panel consulta el progreso con GET ?jobId=...
 // =====================================================
 
 import { NextRequest, NextResponse } from 'next/server'
 import { requireStreamingClient, StreamingAuthError } from '@/lib/streaming-auth'
 import { StreamingAgentError } from '@/lib/streaming-client'
-import { prisma } from '@/lib/prisma'
+import { AiAutodjError } from '@/lib/ai-autodj'
 import {
-  AiAutodjError,
-  cleanupLegacyAiJingles,
-  preparePlaylistIntros,
-} from '@/lib/ai-autodj'
+  getAiAutodjJob,
+  getRunningAiAutodjJob,
+  startAiAutodjJob,
+} from '@/lib/ai-autodj-jobs'
 
 export const dynamic = 'force-dynamic'
+
+export async function GET(request: NextRequest) {
+  try {
+    const ctx = await requireStreamingClient()
+    if (!ctx.hasRadioStream) {
+      return NextResponse.json({ error: 'no_radio_stream' }, { status: 404 })
+    }
+
+    const jobId = request.nextUrl.searchParams.get('jobId')
+    const job = jobId
+      ? await getAiAutodjJob(ctx.clientId, jobId)
+      : await getRunningAiAutodjJob(ctx.clientId)
+
+    return NextResponse.json({ job: job ?? null })
+  } catch (err) {
+    if (err instanceof StreamingAuthError) {
+      return NextResponse.json({ error: err.message }, { status: err.statusCode })
+    }
+    console.error('[ai/autodj GET]', err)
+    return NextResponse.json(
+      { error: 'internal_error', message: err instanceof Error ? err.message : 'Error interno' },
+      { status: 500 }
+    )
+  }
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -24,46 +52,17 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json().catch(() => ({}))
-    let playlistId =
+    const playlistId =
       typeof body?.playlistId === 'string' && body.playlistId ? body.playlistId : null
     const every = body?.every === undefined ? undefined : Number(body.every)
 
-    // Resolver la activa acá unifica el lock de generación con el poller.
-    if (!playlistId) {
-      const active = await prisma.playlist.findFirst({
-        where: { clientId: ctx.clientId, isActive: true },
-        orderBy: { updatedAt: 'desc' },
-        select: { id: true },
-      })
-      playlistId = active?.id ?? null
-    }
-    if (!playlistId) {
-      return NextResponse.json(
-        { error: 'no_playlist', message: 'No hay una playlist activa con temas.' },
-        { status: 400 }
-      )
-    }
-
-    await cleanupLegacyAiJingles(ctx.clientId)
-
-    const result = await preparePlaylistIntros({
+    const job = await startAiAutodjJob({
       clientId: ctx.clientId,
       playlistId,
       every,
-      force: true,
     })
 
-    return NextResponse.json({
-      ok: true,
-      generated: result.generated,
-      every: result.every,
-      totalCharacters: result.totalCharacters,
-      remaining: result.remaining,
-      playlistTracks: result.playlistTracks,
-      playlistId: result.playlistId,
-      playlistName: result.playlistName,
-      message: `AutoDJ preparado: ${result.generated} intros antes de sus temas.`,
-    })
+    return NextResponse.json({ ok: true, job }, { status: 202 })
   } catch (err) {
     if (err instanceof StreamingAuthError) {
       return NextResponse.json({ error: err.message }, { status: err.statusCode })

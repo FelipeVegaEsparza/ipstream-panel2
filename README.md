@@ -600,7 +600,10 @@ las intros se generan por bloque con el próximo tema y se guardan en
 se modifican. La frecuencia y las frases se configuran por radio (`aiPresenterEvery`,
 `aiIntroPhrases`) en **Radio → Locutor IA**. Las frases admiten `{{radio}}`,
 `{{titulo}}` y `{{artista}}` y se eligen al azar; el botón **Aplicar al AutoDJ**
-regenera las intros. Requiere playlist sin shuffle. Tocar el agente o el script de Liquidsoap obliga a **“Actualizar nodo”**
+regenera las intros y muestra un modal con el progreso (guardado, generación
+y aplicación). La generación corre en segundo plano en el panel, así que la
+pestaña se puede dejar abierta sin cortar el proceso; no conviene cerrarla ni
+recargarla hasta que el modal indique que terminó. Requiere playlist sin shuffle. Tocar el agente o el script de Liquidsoap obliga a **“Actualizar nodo”**
 en los nodos remotos.
 
 ### Especiales

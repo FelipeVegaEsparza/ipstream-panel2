@@ -148,43 +148,47 @@ export interface PrepareIntrosResult {
   playlistTracks: number
 }
 
-const inFlight = new Map<string, Promise<PrepareIntrosResult>>()
-
-/**
- * Genera el set de locuciones de una playlist. Con `force` regenera aunque el
- * hash coincida (acción manual "Aplicar al AutoDJ"). Si ya hay una generación
- * en curso para la misma playlist, devuelve esa misma promesa.
- */
-export function preparePlaylistIntros(input: {
-  clientId: string
-  playlistId?: string | null
-  every?: number
-  force?: boolean
-  consumeQuota?: boolean
-}): Promise<PrepareIntrosResult> {
-  const lockKey = `${input.clientId}:${input.playlistId || 'active'}`
-  const existing = inFlight.get(lockKey)
-  if (existing) return existing
-  const promise = doPreparePlaylistIntros(input).finally(() => {
-    inFlight.delete(lockKey)
-  })
-  inFlight.set(lockKey, promise)
-  return promise
+/** Avance de una generación, para barras de progreso (p. ej. el modal del panel). */
+export interface PlaylistIntroProgress {
+  stage: 'generating' | 'promoting'
+  total: number
+  completed: number
 }
 
-async function doPreparePlaylistIntros(input: {
+export type PlaylistIntroProgressListener = (
+  progress: PlaylistIntroProgress
+) => void | Promise<void>
+
+/** Plan de lo que generaría una playlist, sin consumir cuota ni tocar el agente. */
+export interface PlaylistIntroPlan {
+  playlistId: string
+  playlistName: string
+  every: number
+  total: number
+  playlistTracks: number
+}
+
+export interface PreparePlaylistIntrosInput {
   clientId: string
   playlistId?: string | null
   every?: number
   force?: boolean
   consumeQuota?: boolean
-}): Promise<PrepareIntrosResult> {
-  const snapshot = await loadPlaylistSnapshot(input.clientId, input.playlistId, input.every)
-  if (!snapshot) {
-    throw new AiAutodjError('no_playlist', 'No hay una playlist con temas para preparar.', 400)
-  }
+  onProgress?: PlaylistIntroProgressListener
+}
+
+interface IntroPlan {
+  every: number
+  count: number
+  targets: PlaylistSnapshot['entries'][number]['track'][]
+  texts: string[]
+  totalChars: number
+}
+
+/** Valida la playlist y calcula qué intros se van a generar. */
+function buildIntroPlan(snapshot: PlaylistSnapshot): IntroPlan {
   const { playlist, entries, station, phrases } = snapshot
-  const every = Number(input.every) || snapshot.every
+  const every = Number(snapshot.every)
   if (!Number.isInteger(every) || every < 2 || every > 10) {
     throw new AiAutodjError('invalid_every', 'La frecuencia debe ser un entero entre 2 y 10.', 400)
   }
@@ -215,6 +219,115 @@ async function doPreparePlaylistIntros(input: {
     )
   }
 
+  const targets: IntroPlan['targets'] = []
+  for (let k = 1; k <= count; k++) {
+    targets.push(entries[k * every].track)
+  }
+  const texts = targets.map((track) => buildPresenterText(station, track, phrases))
+  const totalChars = texts.reduce((sum, text) => sum + text.length, 0)
+  return { every, count, targets, texts, totalChars }
+}
+
+/**
+ * Resuelve la playlist objetivo (por defecto la activa) y cuántas intros
+ * generaría. Sirve para validar antes de encolar el trabajo y mostrar el
+ * total en la barra de progreso sin esperar a la generación.
+ */
+export async function resolvePlaylistIntrosPlan(input: {
+  clientId: string
+  playlistId?: string | null
+  every?: number
+}): Promise<PlaylistIntroPlan> {
+  const snapshot = await loadPlaylistSnapshot(input.clientId, input.playlistId, input.every)
+  if (!snapshot) {
+    throw new AiAutodjError('no_playlist', 'No hay una playlist con temas para preparar.', 400)
+  }
+  const plan = buildIntroPlan(snapshot)
+  return {
+    playlistId: snapshot.playlist.id,
+    playlistName: snapshot.playlist.name,
+    every: plan.every,
+    total: plan.count,
+    playlistTracks: snapshot.entries.length,
+  }
+}
+
+interface ProgressState {
+  listeners: Set<PlaylistIntroProgressListener>
+  last: PlaylistIntroProgress | null
+}
+
+const inFlight = new Map<string, Promise<PrepareIntrosResult>>()
+const progressStates = new Map<string, ProgressState>()
+
+function notifyListener(listener: PlaylistIntroProgressListener, progress: PlaylistIntroProgress) {
+  try {
+    const result = listener(progress)
+    if (result && typeof (result as Promise<void>).then === 'function') {
+      void (result as Promise<void>).catch(() => undefined)
+    }
+  } catch {
+    // Un fallo al reportar progreso nunca debe cortar la generación.
+  }
+}
+
+/** Suma un oyente a una generación ya en curso y le repite el último avance. */
+function attachProgressListener(
+  lockKey: string,
+  listener: PlaylistIntroProgressListener | undefined
+): void {
+  if (!listener) return
+  const state = progressStates.get(lockKey)
+  if (!state) return
+  state.listeners.add(listener)
+  if (state.last) notifyListener(listener, state.last)
+  const detach = () => {
+    state.listeners.delete(listener)
+  }
+  const promise = inFlight.get(lockKey)
+  promise?.then(detach, detach)
+}
+
+/**
+ * Genera el set de locuciones de una playlist. Con `force` regenera aunque el
+ * hash coincida (acción manual "Aplicar al AutoDJ"). Si ya hay una generación
+ * en curso para la misma playlist, devuelve esa misma promesa y engancha el
+ * `onProgress` recibido para no perder el avance.
+ */
+export function preparePlaylistIntros(input: PreparePlaylistIntrosInput): Promise<PrepareIntrosResult> {
+  const lockKey = `${input.clientId}:${input.playlistId || 'active'}`
+  const existing = inFlight.get(lockKey)
+  if (existing) {
+    attachProgressListener(lockKey, input.onProgress)
+    return existing
+  }
+
+  const state: ProgressState = { listeners: new Set(), last: null }
+  if (input.onProgress) state.listeners.add(input.onProgress)
+  progressStates.set(lockKey, state)
+
+  const emit = (progress: PlaylistIntroProgress) => {
+    state.last = progress
+    for (const listener of [...state.listeners]) notifyListener(listener, progress)
+  }
+
+  const promise = doPreparePlaylistIntros({ ...input, onProgress: emit }).finally(() => {
+    inFlight.delete(lockKey)
+    progressStates.delete(lockKey)
+  })
+  inFlight.set(lockKey, promise)
+  return promise
+}
+
+async function doPreparePlaylistIntros(input: PreparePlaylistIntrosInput): Promise<PrepareIntrosResult> {
+  const snapshot = await loadPlaylistSnapshot(input.clientId, input.playlistId, input.every)
+  if (!snapshot) {
+    throw new AiAutodjError('no_playlist', 'No hay una playlist con temas para preparar.', 400)
+  }
+  const { playlist, entries } = snapshot
+  const plan = buildIntroPlan(snapshot)
+  const { every } = plan
+
   if (!input.force && playlist.aiIntrosKey === snapshot.key && playlist.aiIntrosReadyAt) {
     const access = await getAiLiveAccess(input.clientId)
     return {
@@ -241,12 +354,7 @@ async function doPreparePlaylistIntros(input: {
     )
   }
 
-  const targets = []
-  for (let k = 1; k <= count; k++) {
-    targets.push(entries[k * every].track)
-  }
-  const texts = targets.map((track) => buildPresenterText(station, track, phrases))
-  const totalChars = texts.reduce((sum, text) => sum + text.length, 0)
+  const { targets, texts, totalChars } = plan
   if (totalChars > access.remaining) {
     throw new AiAutodjError(
       'ai_quota_exceeded',
@@ -263,6 +371,8 @@ async function doPreparePlaylistIntros(input: {
     // Se arma en staging y se promueve al final: la playlist activa conserva
     // su set anterior hasta que el nuevo está completo.
     await streamingClient.clearAiIntros(input.clientId, playlist.id, { staging: true })
+
+    input.onProgress?.({ stage: 'generating', total: targets.length, completed: 0 })
 
     for (let i = 0; i < targets.length; i++) {
       const text = texts[i]
@@ -286,8 +396,10 @@ async function doPreparePlaylistIntros(input: {
       const file = new File([new Uint8Array(audio.audio)], fileName, { type: 'audio/mpeg' })
       await streamingClient.uploadAiIntro(input.clientId, file, playlist.id, { staging: true })
       generated++
+      input.onProgress?.({ stage: 'generating', total: targets.length, completed: generated })
     }
 
+    input.onProgress?.({ stage: 'promoting', total: targets.length, completed: generated })
     await streamingClient.promoteAiIntros(input.clientId, playlist.id)
   } catch (err) {
     await streamingClient
