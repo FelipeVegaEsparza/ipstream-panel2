@@ -106,7 +106,12 @@ async function updateJob(
 
 async function runJob(
   jobId: string,
-  input: { clientId: string; playlistId?: string | null; every?: number }
+  input: {
+    clientId: string
+    playlistId?: string | null
+    every?: number
+    allowLarge?: boolean
+  }
 ): Promise<void> {
   // Serializa las escrituras de progreso para que nunca retroceda el contador.
   let progressChain: Promise<void> = Promise.resolve()
@@ -130,6 +135,7 @@ async function runJob(
       playlistId: input.playlistId,
       every: input.every,
       force: true,
+      allowLarge: input.allowLarge,
       onProgress,
     })
 
@@ -164,11 +170,13 @@ export async function startAiAutodjJob(input: {
   clientId: string
   playlistId?: string | null
   every?: number
+  allowLarge?: boolean
 }): Promise<AiAutodjJobView> {
   const plan = await resolvePlaylistIntrosPlan({
     clientId: input.clientId,
     playlistId: input.playlistId,
     every: input.every,
+    allowLarge: input.allowLarge,
   })
   const now = Date.now()
 
@@ -222,6 +230,7 @@ export async function startAiAutodjJob(input: {
     clientId: input.clientId,
     playlistId: plan.playlistId,
     every: plan.every,
+    allowLarge: input.allowLarge,
   })
 
   return toView(job)

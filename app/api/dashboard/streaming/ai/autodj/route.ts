@@ -55,11 +55,13 @@ export async function POST(request: NextRequest) {
     const playlistId =
       typeof body?.playlistId === 'string' && body.playlistId ? body.playlistId : null
     const every = body?.every === undefined ? undefined : Number(body.every)
+    const allowLarge = body?.allowLarge === true
 
     const job = await startAiAutodjJob({
       clientId: ctx.clientId,
       playlistId,
       every,
+      allowLarge,
     })
 
     return NextResponse.json({ ok: true, job }, { status: 202 })

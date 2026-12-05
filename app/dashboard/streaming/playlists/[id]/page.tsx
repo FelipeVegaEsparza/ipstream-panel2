@@ -45,10 +45,18 @@ interface Entry {
 
 interface AiIntroStatus {
   enabled: boolean
+  available: boolean
   every: number
   maxIntros: number
+  hardMaxIntros: number
   requiredIntros: number
   eligible: boolean
+  hardEligible: boolean
+  requiresConfirmation: boolean
+  estimatedCharacters: { min: number; avg: number; max: number }
+  remaining: number
+  limit: number
+  used: number
   count: number
   readyAt: string | null
   error: string | null
@@ -107,6 +115,8 @@ export default function PlaylistEditorPage() {
   const [loadingCapsules, setLoadingCapsules] = useState(false)
   const [addingCapsuleId, setAddingCapsuleId] = useState<string | null>(null)
   const [showAutoOrderModal, setShowAutoOrderModal] = useState(false)
+  const [generatingAi, setGeneratingAi] = useState(false)
+  const [aiJobStarted, setAiJobStarted] = useState(false)
 
   const togglePlay = (id: string, title: string) => {
     if (playingId === id) {
@@ -379,6 +389,36 @@ export default function PlaylistEditorPage() {
     }
   }
 
+  const generateLargeAi = async () => {
+    if (!playlist) return
+    setGeneratingAi(true)
+    try {
+      const res = await fetch('/api/dashboard/streaming/ai/autodj', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playlistId: playlist.id, allowLarge: true }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data?.message || data?.error || t('streaming.playlistDetail.aiIntroGenerateError'))
+      }
+      setAiJobStarted(true)
+      showToast({
+        type: 'success',
+        title: t('streaming.playlistDetail.aiIntroGenerateStarted'),
+        description: t('streaming.playlistDetail.aiIntroGenerateStartedHint'),
+      })
+      await load()
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: err instanceof Error ? err.message : String(err),
+      })
+    } finally {
+      setGeneratingAi(false)
+    }
+  }
+
   if (loading || !playlist) {
     return <div className="text-muted-foreground">{t('streaming.playlistDetail.loading')}</div>
   }
@@ -401,20 +441,39 @@ export default function PlaylistEditorPage() {
   const ai = playlist.aiIntro
   let aiIntroTone: 'ready' | 'warning' | 'error' = 'ready'
   let aiIntroMessage = ''
+  let aiCanGenerateAnyway = false
+  let aiInsufficient = false
+  let aiChars = '0'
+  let aiRemaining = '0'
+  let aiPercent = 0
   if (ai?.enabled) {
+    aiChars = ai.estimatedCharacters.avg.toLocaleString()
+    aiRemaining = ai.remaining.toLocaleString()
+    aiPercent = ai.limit > 0 ? Math.round((ai.estimatedCharacters.avg / ai.limit) * 1000) / 10 : 0
+    aiInsufficient = !ai.available || ai.remaining < ai.estimatedCharacters.min
+    const needsGeneration = ai.count === 0 || ai.stale || ai.count < ai.requiredIntros
+
     if (ai.error) {
       aiIntroTone = 'error'
       aiIntroMessage = t('streaming.playlistDetail.aiIntroError', { error: ai.error })
     } else if (ai.requiredIntros <= 0) {
       aiIntroTone = 'warning'
       aiIntroMessage = t('streaming.playlistDetail.aiIntroTooShort', { every: ai.every })
-    } else if (!ai.eligible) {
+    } else if (!ai.hardEligible) {
       aiIntroTone = 'warning'
-      aiIntroMessage = t('streaming.playlistDetail.aiIntroNotEligible', {
+      aiIntroMessage = t('streaming.playlistDetail.aiIntroHardLimit', {
         intros: ai.requiredIntros,
-        every: ai.every,
+        hardMax: ai.hardMaxIntros,
+      })
+    } else if (ai.requiresConfirmation && needsGeneration) {
+      aiIntroTone = 'warning'
+      aiIntroMessage = t('streaming.playlistDetail.aiIntroLargeWarning', {
+        intros: ai.requiredIntros,
+        chars: aiChars,
+        percent: aiPercent,
         max: ai.maxIntros,
       })
+      aiCanGenerateAnyway = true
     } else if (ai.count === 0) {
       aiIntroTone = 'warning'
       aiIntroMessage = t('streaming.playlistDetail.aiIntroMissing')
@@ -543,7 +602,46 @@ export default function PlaylistEditorPage() {
             </span>
           </div>
           <p className="mt-1">{aiIntroMessage}</p>
-          {aiIntroTone !== 'error' && (
+          {aiCanGenerateAnyway && !aiJobStarted && (
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <button
+                onClick={() => void generateLargeAi()}
+                disabled={generatingAi || aiInsufficient}
+                className="rounded-lg bg-brand px-3 py-1.5 text-xs font-medium text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {generatingAi
+                  ? t('streaming.playlistDetail.aiIntroGenerating')
+                  : t('streaming.playlistDetail.aiIntroGenerateAnyway')}
+              </button>
+              {aiInsufficient && (
+                <span className="text-xs text-red-400">
+                  {!ai.available
+                    ? t('streaming.playlistDetail.aiIntroNoAccess')
+                    : t('streaming.playlistDetail.aiIntroInsufficient', {
+                        chars: aiChars,
+                        remaining: aiRemaining,
+                      })}
+                </span>
+              )}
+            </div>
+          )}
+          {aiCanGenerateAnyway && !aiInsufficient && !aiJobStarted && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              {t('streaming.playlistDetail.aiIntroLargeRemaining', { remaining: aiRemaining })}
+            </p>
+          )}
+          {aiJobStarted && (
+            <p className="mt-2 text-xs text-brand">
+              {t('streaming.playlistDetail.aiIntroGenerateStartedHint')}{' '}
+              <Link
+                href="/dashboard/streaming/locutor-ia"
+                className="font-medium hover:underline"
+              >
+                {t('streaming.playlistDetail.aiIntroGoTo')}
+              </Link>
+            </p>
+          )}
+          {aiIntroTone !== 'error' && !aiJobStarted && (
             <Link
               href="/dashboard/streaming/locutor-ia"
               className="mt-2 inline-block text-xs font-medium text-brand hover:underline"

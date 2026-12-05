@@ -7,9 +7,10 @@ import { requireStreamingClient, StreamingAuthError } from '@/lib/streaming-auth
 import { streamingClient, StreamingAgentError } from '@/lib/streaming-client'
 import { streamingPlaylistUpdateSchema } from '@/lib/validations'
 import { prisma } from '@/lib/prisma'
-import { MAX_INTROS } from '@/lib/ai-autodj'
+import { MAX_INTROS, HARD_MAX_INTROS } from '@/lib/ai-autodj'
 import { computePlaylistIntrosKey } from '@/lib/ai-intros-key'
-import { normalizePhrases } from '@/lib/live-console/presenter'
+import { buildPresenterText, normalizePhrases } from '@/lib/live-console/presenter'
+import { getAiLiveAccess } from '@/lib/ai-live'
 
 function parsePhrases(raw: string | null | undefined): string[] {
   if (!raw) return []
@@ -32,7 +33,7 @@ export async function GET(
     if (!ctx.hasRadioStream) {
       return NextResponse.json({ error: 'no_radio_stream' }, { status: 404 })
     }
-    const [result, aiIntros, radioStream, client] = await Promise.all([
+    const [result, aiIntros, radioStream, client, aiAccess] = await Promise.all([
       streamingClient.getPlaylist(ctx.clientId, params.id),
       streamingClient
         .listAiIntros(ctx.clientId, params.id)
@@ -53,6 +54,7 @@ export async function GET(
         where: { id: ctx.clientId },
         select: { name: true, basicData: { select: { projectName: true } } },
       }),
+      getAiLiveAccess(ctx.clientId),
     ])
 
     const introTrackIds = new Set<string>()
@@ -71,8 +73,37 @@ export async function GET(
       Boolean(radioStream?.aiPresenterEnabled) &&
       requiredIntros > 0 &&
       requiredIntros <= MAX_INTROS
+    const hardEligible =
+      Boolean(radioStream?.aiPresenterEnabled) &&
+      requiredIntros > 0 &&
+      requiredIntros <= HARD_MAX_INTROS
+    const requiresConfirmation =
+      Boolean(radioStream?.aiPresenterEnabled) &&
+      requiredIntros > MAX_INTROS &&
+      requiredIntros <= HARD_MAX_INTROS
     const station = client?.basicData?.projectName || client?.name || 'la radio'
     const phrases = normalizePhrases(parsePhrases(radioStream?.aiIntroPhrases))
+
+    // Estimación de caracteres con el mismo criterio de targets que usa el
+    // generador (una intro antes de cada posición k*every).
+    let estimatedMin = 0
+    let estimatedMax = 0
+    let estimatedSum = 0
+    for (let k = 1; k <= requiredIntros; k++) {
+      const target = entries[k * every]
+      if (!target) continue
+      const lengths = phrases.map(
+        (phrase) => buildPresenterText(station, target, [phrase]).length
+      )
+      estimatedMin += Math.min(...lengths)
+      estimatedMax += Math.max(...lengths)
+      estimatedSum += lengths.reduce((sum, length) => sum + length, 0) / lengths.length
+    }
+    const estimatedCharacters = {
+      min: Math.round(estimatedMin),
+      avg: Math.round(estimatedSum),
+      max: Math.round(estimatedMax),
+    }
     const computedKey = computePlaylistIntrosKey({
       station,
       every,
@@ -90,10 +121,18 @@ export async function GET(
       entries,
       aiIntro: {
         enabled: Boolean(radioStream?.aiPresenterEnabled),
+        available: Boolean(aiAccess?.enabled),
         every,
         maxIntros: MAX_INTROS,
+        hardMaxIntros: HARD_MAX_INTROS,
         requiredIntros,
         eligible,
+        hardEligible,
+        requiresConfirmation,
+        estimatedCharacters,
+        remaining: Number(aiAccess?.remaining) || 0,
+        limit: Number(aiAccess?.limit) || 0,
+        used: Number(aiAccess?.used) || 0,
         count: introTrackIds.size,
         readyAt: result?.aiIntrosReadyAt ?? null,
         error: result?.aiIntrosError ?? null,

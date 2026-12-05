@@ -19,7 +19,10 @@ import { computePlaylistIntrosKey, type PlaylistIntrosKeyInput } from './ai-intr
 export { computePlaylistIntrosKey }
 export type { PlaylistIntrosKeyInput }
 
+// Límite recomendado: por encima de esto se pide confirmación explícita.
 export const MAX_INTROS = 80
+// Tope absoluto de seguridad para no encolar trabajos patológicos.
+export const HARD_MAX_INTROS = 1000
 const AI_JINGLE_ARTIST = 'Locutor IA'
 const MAX_ERROR_CHARS = 2000
 
@@ -166,6 +169,9 @@ export interface PlaylistIntroPlan {
   every: number
   total: number
   playlistTracks: number
+  maxIntros: number
+  hardMaxIntros: number
+  requiresConfirmation: boolean
 }
 
 export interface PreparePlaylistIntrosInput {
@@ -174,6 +180,7 @@ export interface PreparePlaylistIntrosInput {
   every?: number
   force?: boolean
   consumeQuota?: boolean
+  allowLarge?: boolean
   onProgress?: PlaylistIntroProgressListener
 }
 
@@ -186,7 +193,10 @@ interface IntroPlan {
 }
 
 /** Valida la playlist y calcula qué intros se van a generar. */
-function buildIntroPlan(snapshot: PlaylistSnapshot): IntroPlan {
+function buildIntroPlan(
+  snapshot: PlaylistSnapshot,
+  options: { allowLarge?: boolean } = {}
+): IntroPlan {
   const { playlist, entries, station, phrases } = snapshot
   const every = Number(snapshot.every)
   if (!Number.isInteger(every) || every < 2 || every > 10) {
@@ -211,11 +221,18 @@ function buildIntroPlan(snapshot: PlaylistSnapshot): IntroPlan {
       400
     )
   }
-  if (count > MAX_INTROS) {
+  if (count > HARD_MAX_INTROS) {
     throw new AiAutodjError(
       'too_many_intros',
-      `La playlist generaría ${count} intros (máximo ${MAX_INTROS}). Subí la frecuencia o reducí la playlist.`,
+      `La playlist generaría ${count} intros (máximo absoluto ${HARD_MAX_INTROS}). Dividila en playlists más chicas.`,
       400
+    )
+  }
+  if (count > MAX_INTROS && !options.allowLarge) {
+    throw new AiAutodjError(
+      'large_playlist_confirmation_required',
+      `La playlist generaría ${count} intros (recomendado ${MAX_INTROS}). Confirmá la generación para continuar.`,
+      409
     )
   }
 
@@ -237,18 +254,22 @@ export async function resolvePlaylistIntrosPlan(input: {
   clientId: string
   playlistId?: string | null
   every?: number
+  allowLarge?: boolean
 }): Promise<PlaylistIntroPlan> {
   const snapshot = await loadPlaylistSnapshot(input.clientId, input.playlistId, input.every)
   if (!snapshot) {
     throw new AiAutodjError('no_playlist', 'No hay una playlist con temas para preparar.', 400)
   }
-  const plan = buildIntroPlan(snapshot)
+  const plan = buildIntroPlan(snapshot, { allowLarge: input.allowLarge })
   return {
     playlistId: snapshot.playlist.id,
     playlistName: snapshot.playlist.name,
     every: plan.every,
     total: plan.count,
     playlistTracks: snapshot.entries.length,
+    maxIntros: MAX_INTROS,
+    hardMaxIntros: HARD_MAX_INTROS,
+    requiresConfirmation: plan.count > MAX_INTROS,
   }
 }
 
@@ -325,7 +346,7 @@ async function doPreparePlaylistIntros(input: PreparePlaylistIntrosInput): Promi
     throw new AiAutodjError('no_playlist', 'No hay una playlist con temas para preparar.', 400)
   }
   const { playlist, entries } = snapshot
-  const plan = buildIntroPlan(snapshot)
+  const plan = buildIntroPlan(snapshot, { allowLarge: input.allowLarge })
   const { every } = plan
 
   if (!input.force && playlist.aiIntrosKey === snapshot.key && playlist.aiIntrosReadyAt) {
