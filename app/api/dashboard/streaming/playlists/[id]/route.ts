@@ -47,7 +47,12 @@ export async function PATCH(
         details: parsed.error.flatten(),
       }, { status: 400 })
     }
-    const result = await streamingClient.updatePlaylist(ctx.clientId, params.id, parsed.data)
+    const result = await streamingClient.updatePlaylist(ctx.clientId, params.id, {
+      ...parsed.data,
+      // El modo aleatorio en vivo se retiró: el orden real vive en
+      // playlist_entries y se modifica con "Barajar orden".
+      shuffle: false,
+    })
     return NextResponse.json(result)
   } catch (err) {
     if (err instanceof StreamingAuthError) {

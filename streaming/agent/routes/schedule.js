@@ -4,7 +4,7 @@
 
 import { pool } from '../lib/db.js'
 import { logger } from '../lib/logger.js'
-import { regenerateM3u, queuePlaylistTransitions } from '../lib/liquidsoap.js'
+import { regenerateM3u, applyScriptIfNeeded, queuePlaylistTransitions } from '../lib/liquidsoap.js'
 import { isTimeInSlotDays, getNextSlots, slotDays } from '../lib/time.js'
 import { resolveSelfServerId } from '../lib/self-server.js'
 import crypto from 'crypto'
@@ -366,7 +366,12 @@ async function applyScheduleForClient(clientId) {
       'UPDATE radio_streams SET scheduleFallbackPlaylistId = NULL WHERE clientId = ?',
       [clientId]
     )
-    await regenerateM3u(clientId)
+    try {
+      await applyScriptIfNeeded(clientId)
+    } catch (err) {
+      logger.warn({ err, clientId }, 'No se pudo aplicar el script al restaurar la playlist')
+      await regenerateM3u(clientId).catch(() => undefined)
+    }
     await queuePlaylistTransitions(clientId, [currentOutroId, fallbackIntroId])
     await pool.query(
       `INSERT INTO streaming_audit_logs (id, clientId, action, payload, createdAt)
@@ -400,8 +405,14 @@ async function applyScheduleForClient(clientId) {
   await pool.query('UPDATE playlists SET isActive = 0 WHERE clientId = ? AND isActive = 1', [clientId])
   await pool.query('UPDATE playlists SET isActive = 1 WHERE id = ?', [scheduledPlaylistId])
 
-  // Regenerar el m3u — liquidsoap lo detecta automáticamente (reload=5000)
-  await regenerateM3u(clientId)
+  // Regenerar el m3u y aplicar el script si cambió (repeat, jingles). El
+  // script solo se reescribe/reinicia si sus opciones dependen de la playlist.
+  try {
+    await applyScriptIfNeeded(clientId)
+  } catch (err) {
+    logger.warn({ err, clientId }, 'No se pudo aplicar el script al cambiar de franja')
+    await regenerateM3u(clientId).catch(() => undefined)
+  }
   await queuePlaylistTransitions(clientId, [currentOutroId, scheduledIntroId])
 
   // Log de auditoría

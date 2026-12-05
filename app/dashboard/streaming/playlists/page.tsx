@@ -16,7 +16,6 @@ interface Playlist {
   name: string
   description: string | null
   isActive: boolean
-  shuffle: boolean
   repeat: boolean
   trackCount: number
   totalDuration: number | null
@@ -192,7 +191,6 @@ export default function PlaylistsPage() {
                   <div className="flex gap-3 mt-3 text-xs text-muted-foreground">
           <span>{t('streaming.playlists.trackCount', { count: p.entryCount })}</span>
                     <span>⏱️ {fmtDuration(p.totalDuration)}</span>
-          {p.shuffle && <span>{t('streaming.playlists.shuffle')}</span>}
           {p.repeat && <span>{t('streaming.playlists.repeat')}</span>}
                   </div>
                 </div>

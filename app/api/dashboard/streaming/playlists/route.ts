@@ -50,7 +50,9 @@ export async function POST(request: NextRequest) {
     const playlistData: { name: string; description?: string; shuffle?: boolean; repeat?: boolean } = {
       name: parsed.data.name,
       description: parsed.data.description,
-      shuffle: parsed.data.shuffle,
+      // El modo aleatorio en vivo se retiró: el orden real vive en
+      // playlist_entries y se modifica con "Barajar orden".
+      shuffle: false,
       repeat: parsed.data.repeat,
     }
 

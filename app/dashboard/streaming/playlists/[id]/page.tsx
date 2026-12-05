@@ -47,7 +47,6 @@ interface Playlist {
   name: string
   description: string | null
   isActive: boolean
-  shuffle: boolean
   repeat: boolean
   trackCount: number
   totalDuration: number | null
@@ -77,7 +76,6 @@ export default function PlaylistEditorPage() {
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState('')
   const [desc, setDesc] = useState('')
-  const [shuffle, setShuffle] = useState(false)
   const [repeat, setRepeat] = useState(true)
   const [activating, setActivating] = useState(false)
   const [savingEdit, setSavingEdit] = useState(false)
@@ -135,7 +133,6 @@ export default function PlaylistEditorPage() {
         setLoadedTrackIds(data.entries.map((e: Entry) => e.trackId).join(','))
         setName(data.name)
         setDesc(data.description || '')
-        setShuffle(data.shuffle)
         setRepeat(data.repeat)
       }
       if (libRes.ok) {
@@ -168,7 +165,6 @@ export default function PlaylistEditorPage() {
         body: JSON.stringify({
           name,
           description: desc || null,
-          shuffle,
           repeat,
         }),
       })
@@ -447,7 +443,6 @@ export default function PlaylistEditorPage() {
             <div className="flex gap-4 text-sm text-muted-foreground">
        <span>{playlist.entries.length} tracks</span>
               <span>⏱️ {fmtDuration(playlist.totalDuration)}</span>
-              <span>{playlist.shuffle ? t('streaming.playlistDetail.shuffleOn') : t('streaming.playlistDetail.shuffleOff')}</span>
               <span>{playlist.repeat ? t('streaming.playlistDetail.repeatOn') : t('streaming.playlistDetail.repeatOff')}</span>
             </div>
           </>
@@ -461,15 +456,6 @@ export default function PlaylistEditorPage() {
               rows={2}
             />
             <div className="flex gap-4">
-              <label className="flex items-center gap-2 text-sm text-foreground">
-                <input
-                  type="checkbox"
-                  checked={shuffle}
-                  onChange={(e) => setShuffle(e.target.checked)}
-                  className="rounded"
-                />
-                Shuffle
-              </label>
               <label className="flex items-center gap-2 text-sm text-foreground">
                 <input
                   type="checkbox"

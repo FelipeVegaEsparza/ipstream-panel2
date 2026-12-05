@@ -4,7 +4,7 @@
 
 import { pool } from '../lib/db.js'
 import { logger } from '../lib/logger.js'
-import { regenerateM3u, queuePlaylistTransitions } from '../lib/liquidsoap.js'
+import { regenerateM3u, applyScriptIfNeeded, queuePlaylistTransitions } from '../lib/liquidsoap.js'
 import { deleteJingleFile } from '../lib/files.js'
 import crypto from 'crypto'
 
@@ -99,7 +99,7 @@ export default async function playlistRoutes(app) {
    */
   app.post('/api/streams/:clientId/playlists', async (request, reply) => {
     const { clientId } = request.params
-    const { name, description, shuffle, repeat } = request.body || {}
+    const { name, description, repeat } = request.body || {}
 
     if (typeof name !== 'string' || name.length === 0) {
       return reply.code(400).send({ error: 'name_required' })
@@ -118,7 +118,7 @@ export default async function playlistRoutes(app) {
         playlistId, clientId, radioStreamId,
         name.slice(0, MAX_NAME),
         (description || null)?.toString().slice(0, MAX_DESCRIPTION),
-        shuffle === true ? 1 : 0,
+        0,                         // el modo aleatorio en vivo se retiró
         repeat === false ? 0 : 1,  // default true
       ]
     )
@@ -135,11 +135,11 @@ export default async function playlistRoutes(app) {
 
   /**
    * PATCH /api/streams/:clientId/playlists/:id
-   * Edita nombre/descripcion/shuffle/repeat.
+   * Edita nombre/descripcion/repeat.
    */
   app.patch('/api/streams/:clientId/playlists/:id', async (request, reply) => {
     const { clientId, id } = request.params
-    const { name, description, shuffle, repeat, introJingleId, outroJingleId } = request.body || {}
+    const { name, description, repeat, introJingleId, outroJingleId } = request.body || {}
 
     const sets = []
     const params = []
@@ -148,7 +148,9 @@ export default async function playlistRoutes(app) {
       sets.push('description = ?')
       params.push(description ? description.slice(0, MAX_DESCRIPTION) : null)
     }
-    if (typeof shuffle === 'boolean') { sets.push('shuffle = ?'); params.push(shuffle ? 1 : 0) }
+    // El modo aleatorio en vivo se retiró: cualquier edición deja la playlist
+    // en orden normal y el orden real vive en playlist_entries.
+    sets.push('shuffle = 0')
     if (typeof repeat === 'boolean') { sets.push('`repeat` = ?'); params.push(repeat ? 1 : 0) }
 
     async function validateAudio(kind, value) {
@@ -189,16 +191,17 @@ export default async function playlistRoutes(app) {
       return reply.code(404).send({ error: 'not_found' })
     }
 
-    // Si cambió, regenerar m3u (por si shuffle/repeat cambiaron)
-    if (shuffle !== undefined || repeat !== undefined) {
-      try {
-        const [isActiveRows] = await pool.query(
-          `SELECT isActive FROM playlists WHERE id = ?`, [id]
-        )
-        if (isActiveRows[0]?.isActive) {
-          await regenerateM3u(clientId)
-        }
-      } catch {}
+    // Si la playlist está activa, regenerar m3u y script. El script solo se
+    // reescribe/reinicia si cambió (por ejemplo, al cambiar `repeat`).
+    try {
+      const [isActiveRows] = await pool.query(
+        `SELECT isActive FROM playlists WHERE id = ?`, [id]
+      )
+      if (isActiveRows[0]?.isActive) {
+        await applyScriptIfNeeded(clientId)
+      }
+    } catch (err) {
+      logger.warn({ err, clientId, playlistId: id }, 'No se pudo aplicar el cambio al stream')
     }
     return { ok: true }
   })
@@ -294,13 +297,12 @@ export default async function playlistRoutes(app) {
       conn.release()
     }
 
-    // Regenerar m3u y reiniciar stream si está corriendo
-    await regenerateM3u(clientId)
+    // Regenerar m3u y aplicar el script (repeat, jingles) al stream si cambió.
     try {
-      const { regenerateScript } = await import('../lib/liquidsoap.js')
-      await regenerateScript(clientId)
+      await applyScriptIfNeeded(clientId)
     } catch (err) {
-      logger.warn({ err, clientId }, 'No se pudo regenerar el script (no es crítico)')
+      logger.warn({ err, clientId }, 'No se pudo aplicar el script (no es crítico)')
+      await regenerateM3u(clientId).catch(() => undefined)
     }
 
     // Intro/cierre: si se cambia de playlist, encolar cierre de la anterior

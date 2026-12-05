@@ -329,7 +329,6 @@ export type AiApproveBatchInput = z.infer<typeof aiApproveBatchSchema>
 export const streamingPlaylistCreateSchema = z.object({
   name: z.string().min(1, 'El nombre es requerido').max(100),
   description: z.string().max(1000).optional(),
-  shuffle: z.boolean().optional(),
   repeat: z.boolean().optional(),
 })
 export type StreamingPlaylistCreateInput = z.infer<typeof streamingPlaylistCreateSchema>
@@ -337,7 +336,6 @@ export type StreamingPlaylistCreateInput = z.infer<typeof streamingPlaylistCreat
 export const streamingPlaylistUpdateSchema = z.object({
   name: z.string().min(1).max(100).optional(),
   description: z.string().max(1000).nullable().optional(),
-  shuffle: z.boolean().optional(),
   repeat: z.boolean().optional(),
   introJingleId: z.string().min(1).nullable().optional(),
   outroJingleId: z.string().min(1).nullable().optional(),

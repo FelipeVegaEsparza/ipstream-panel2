@@ -1,6 +1,6 @@
 import { exec } from 'child_process'
 import { promisify } from 'util'
-import { writeFile, unlink, access, mkdir } from 'fs/promises'
+import { writeFile, unlink, access, mkdir, readFile } from 'fs/promises'
 import { existsSync } from 'fs'
 import { join, dirname } from 'path'
 import { config } from './config.js'
@@ -11,7 +11,7 @@ import { decrypt, isEncrypted } from './encryption.js'
 import { listAiIntroFiles, clientAiIntrosDir, specialAudioExists, specialAudioPath } from './files.js'
 import { aiLayersEnabled, buildAiLayerLines } from './m3u-layers.js'
 import { buildSpecialBlock, insertionPositions, isSpecialInWindow, todayInTimezone } from './special-schedule.js'
-import { telnetCommand } from './liquidsoap-telnet.js'
+import { telnetCommand, isAnyHarborSourceConnected } from './liquidsoap-telnet.js'
 
 const execp = promisify(exec)
 
@@ -189,7 +189,9 @@ export async function regenerateScript(clientId) {
     bitrate: rs.bitrate,
     playlistM3uPath: m3uPath,
     mode: playlist ? 'playlist' : 'single',
-    shuffle: playlist?.shuffle ?? false,
+    // El modo aleatorio en vivo se retiró: el orden real vive en
+    // playlist_entries y se modifica con "Barajar orden".
+    shuffle: false,
     repeat: playlist?.repeat ?? true,
     jinglePlayEvery: hasJingles ? rs.jinglePlayEvery : 0,
     jinglePlayCount: hasJingles ? rs.jinglePlayCount : 0,
@@ -204,8 +206,59 @@ export async function regenerateScript(clientId) {
     })),
   })
 
-  const path = await writeScript(rs.icecastMount, content)
-  return { path, hasPlaylist: !!playlist }
+  const path = join(SCRIPTS_DIR, `${rs.icecastMount}.liq`)
+  let current = null
+  try {
+    current = await readFile(path, 'utf8')
+  } catch {
+    // Primer arranque o script borrado: se escribe igual.
+  }
+  const changed = current !== content
+  if (changed) {
+    await writeScript(rs.icecastMount, content)
+  } else {
+    logger.debug({ path }, 'Script .liq sin cambios')
+  }
+  return { path, hasPlaylist: !!playlist, changed, mount: rs.icecastMount }
+}
+
+/**
+ * Regenera el script y, si cambió, lo aplica reiniciando el stream.
+ * Se usa al cambiar la playlist activa (parrilla horaria o activación manual)
+ * para que `repeat`, los jingles y el modo de reproducción no queden con la
+ * configuración de la playlist anterior. Si hay un DJ en vivo, no se reinicia
+ * para no cortar la transmisión; el cambio se aplicará en el próximo reinicio.
+ */
+export async function applyScriptIfNeeded(clientId) {
+  const result = await regenerateScript(clientId)
+  if (!result.changed) {
+    return { ...result, restarted: false }
+  }
+
+  const process = await isProcessRunning(result.mount, { bypassCache: true })
+  if (!process.running) {
+    return { ...result, restarted: false }
+  }
+
+  const [rows] = await pool.query(
+    'SELECT liquidsoapTelnetPort FROM radio_streams WHERE clientId = ? LIMIT 1',
+    [clientId]
+  )
+  const port = Number(rows[0]?.liquidsoapTelnetPort) || 0
+  if (port) {
+    const live = await isAnyHarborSourceConnected(port)
+    if (live) {
+      logger.warn(
+        { clientId },
+        'Script actualizado, pero hay un DJ en vivo; se aplicará al reiniciar el stream'
+      )
+      return { ...result, restarted: false, reason: 'dj_live' }
+    }
+  }
+
+  await restartStream(clientId)
+  logger.info({ clientId }, 'Script actualizado y stream reiniciado')
+  return { ...result, restarted: true }
 }
 
 export async function startStream(clientId) {
