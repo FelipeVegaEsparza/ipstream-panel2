@@ -40,6 +40,19 @@ interface Entry {
   duration: number | null
   fileName: string
   coverUrl: string | null
+  hasAiIntro?: boolean
+}
+
+interface AiIntroStatus {
+  enabled: boolean
+  every: number
+  maxIntros: number
+  requiredIntros: number
+  eligible: boolean
+  count: number
+  readyAt: string | null
+  error: string | null
+  stale: boolean
 }
 
 interface Playlist {
@@ -53,6 +66,7 @@ interface Playlist {
   introJingle: PlaylistAudio | null
   outroJingle: PlaylistAudio | null
   entries: Entry[]
+  aiIntro?: AiIntroStatus
 }
 
 function fmtDuration(seconds: number | null) {
@@ -384,6 +398,46 @@ export default function PlaylistEditorPage() {
   const orderChanged = loadedTrackIds && loadedTrackIds !== playlist.entries.map((e) => e.trackId).join(',')
   const songCount = playlist.entries.filter((entry) => !entry.capsuleId).length
 
+  const ai = playlist.aiIntro
+  let aiIntroTone: 'ready' | 'warning' | 'error' = 'ready'
+  let aiIntroMessage = ''
+  if (ai?.enabled) {
+    if (ai.error) {
+      aiIntroTone = 'error'
+      aiIntroMessage = t('streaming.playlistDetail.aiIntroError', { error: ai.error })
+    } else if (ai.requiredIntros <= 0) {
+      aiIntroTone = 'warning'
+      aiIntroMessage = t('streaming.playlistDetail.aiIntroTooShort', { every: ai.every })
+    } else if (!ai.eligible) {
+      aiIntroTone = 'warning'
+      aiIntroMessage = t('streaming.playlistDetail.aiIntroNotEligible', {
+        intros: ai.requiredIntros,
+        every: ai.every,
+        max: ai.maxIntros,
+      })
+    } else if (ai.count === 0) {
+      aiIntroTone = 'warning'
+      aiIntroMessage = t('streaming.playlistDetail.aiIntroMissing')
+    } else if (ai.stale) {
+      aiIntroTone = 'warning'
+      aiIntroMessage = t('streaming.playlistDetail.aiIntroStale', {
+        count: ai.count,
+        required: ai.requiredIntros,
+      })
+    } else if (ai.count < ai.requiredIntros) {
+      aiIntroTone = 'warning'
+      aiIntroMessage = t('streaming.playlistDetail.aiIntroIncomplete', {
+        count: ai.count,
+        required: ai.requiredIntros,
+      })
+    } else {
+      aiIntroMessage = t('streaming.playlistDetail.aiIntroReady', {
+        count: ai.count,
+        required: ai.requiredIntros,
+      })
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -469,6 +523,36 @@ export default function PlaylistEditorPage() {
           </div>
         )}
       </div>
+
+      {ai?.enabled && (
+        <div
+          className={`rounded-lg border p-4 text-sm ${
+            aiIntroTone === 'error'
+              ? 'border-red-500/30 bg-red-500/10 text-foreground'
+              : aiIntroTone === 'warning'
+                ? 'border-amber-500/30 bg-amber-500/10 text-foreground'
+                : 'border-border bg-secondary/40 text-muted-foreground'
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium text-foreground">
+              {t('streaming.playlistDetail.aiIntroTitle')}
+            </span>
+            <span className="rounded bg-brand/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand">
+              {ai.count}/{ai.requiredIntros}
+            </span>
+          </div>
+          <p className="mt-1">{aiIntroMessage}</p>
+          {aiIntroTone !== 'error' && (
+            <Link
+              href="/dashboard/streaming/locutor-ia"
+              className="mt-2 inline-block text-xs font-medium text-brand hover:underline"
+            >
+              {t('streaming.playlistDetail.aiIntroGoTo')}
+            </Link>
+          )}
+        </div>
+      )}
 
       {/* Intro y cierre propios de la playlist */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
@@ -797,6 +881,14 @@ export default function PlaylistEditorPage() {
                     {entry.capsuleId && (
                       <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-foreground">
                         {t('streaming.playlistDetail.capsule')}
+                      </span>
+                    )}
+                    {entry.hasAiIntro && (
+                      <span
+                        title={t('streaming.playlistDetail.aiIntroBadgeTitle')}
+                        className="shrink-0 rounded bg-brand/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-brand"
+                      >
+                        {t('streaming.playlistDetail.aiIntroBadge')}
                       </span>
                     )}
                   </div>

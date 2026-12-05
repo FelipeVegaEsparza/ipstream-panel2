@@ -9,7 +9,7 @@
 
 import { prisma } from './prisma'
 import { getAiLiveAccess } from './ai-live'
-import { loadPlaylistSnapshot, preparePlaylistIntros } from './ai-autodj'
+import { loadPlaylistSnapshot, preparePlaylistIntros, MAX_INTROS } from './ai-autodj'
 import { minutesUntilSlot } from './schedule-window'
 
 const INTERVAL_MS = 2 * 60_000
@@ -28,6 +28,41 @@ interface Candidate {
   aiIntrosAttemptAt: Date | null
 }
 
+/** Intros que generaría una playlist con la frecuencia indicada. */
+function estimatedIntroCount(trackCount: number, every: number): number {
+  if (trackCount <= 0) return 0
+  return Math.floor((trackCount - 1) / every)
+}
+
+/** Solo se preparan playlists que pueden generar un set dentro del límite. */
+function canPrepareIntros(trackCount: number, every: number): boolean {
+  const count = estimatedIntroCount(trackCount, every)
+  return count > 0 && count <= MAX_INTROS
+}
+
+function candidateFromPlaylist(
+  clientId: string,
+  playlist: {
+    id: string
+    name: string
+    shuffle: boolean
+    trackCount: number
+    aiIntrosReadyAt: Date | null
+    aiIntrosAttemptAt: Date | null
+  },
+  every: number
+): Candidate | null {
+  if (playlist.shuffle) return null
+  if (!canPrepareIntros(playlist.trackCount, every)) return null
+  return {
+    clientId,
+    playlistId: playlist.id,
+    playlistName: playlist.name,
+    aiIntrosReadyAt: playlist.aiIntrosReadyAt,
+    aiIntrosAttemptAt: playlist.aiIntrosAttemptAt,
+  }
+}
+
 async function collectCandidates(now: Date): Promise<Candidate[]> {
   const schedules = await prisma.playlistSchedule.findMany({
     where: { isActive: true },
@@ -41,7 +76,9 @@ async function collectCandidates(now: Date): Promise<Candidate[]> {
       client: {
         select: {
           timezone: true,
-          radioStream: { select: { aiPresenterEnabled: true, enabled: true } },
+          radioStream: {
+            select: { aiPresenterEnabled: true, enabled: true, aiPresenterEvery: true },
+          },
         },
       },
       playlist: {
@@ -49,6 +86,7 @@ async function collectCandidates(now: Date): Promise<Candidate[]> {
           id: true,
           name: true,
           shuffle: true,
+          trackCount: true,
           aiIntrosReadyAt: true,
           aiIntrosAttemptAt: true,
         },
@@ -57,22 +95,80 @@ async function collectCandidates(now: Date): Promise<Candidate[]> {
   })
 
   const byPlaylist = new Map<string, Candidate>()
+
   for (const slot of schedules) {
     const rs = slot.client.radioStream
     if (!rs?.aiPresenterEnabled || !rs.enabled) continue
-    if (slot.playlist.shuffle) continue
     if (minutesUntilSlot(slot, now, slot.client.timezone, LOOKAHEAD_MINUTES) === null) continue
 
-    const key = `${slot.clientId}:${slot.playlistId}`
-    if (byPlaylist.has(key)) continue
-    byPlaylist.set(key, {
-      clientId: slot.clientId,
-      playlistId: slot.playlistId,
-      playlistName: slot.playlist.name,
-      aiIntrosReadyAt: slot.playlist.aiIntrosReadyAt,
-      aiIntrosAttemptAt: slot.playlist.aiIntrosAttemptAt,
-    })
+    const every = Number(rs.aiPresenterEvery) || 3
+    const candidate = candidateFromPlaylist(slot.clientId, slot.playlist, every)
+    if (!candidate) continue
+    const key = `${candidate.clientId}:${candidate.playlistId}`
+    if (!byPlaylist.has(key)) byPlaylist.set(key, candidate)
   }
+
+  // La playlist activa y la de respaldo también deben tener su set listo:
+  // son las que quedan al aire fuera de una franja programada.
+  const radioStreams = await prisma.radioStream.findMany({
+    where: { aiPresenterEnabled: true, enabled: true },
+    select: {
+      clientId: true,
+      aiPresenterEvery: true,
+      scheduleFallbackPlaylistId: true,
+      playlists: {
+        where: { isActive: true },
+        select: {
+          id: true,
+          name: true,
+          shuffle: true,
+          trackCount: true,
+          aiIntrosReadyAt: true,
+          aiIntrosAttemptAt: true,
+        },
+      },
+    },
+  })
+
+  const fallbackIds = Array.from(
+    new Set(
+      radioStreams
+        .map((rs) => rs.scheduleFallbackPlaylistId)
+        .filter((id): id is string => Boolean(id))
+    )
+  )
+  const fallbackPlaylists = fallbackIds.length
+    ? await prisma.playlist.findMany({
+        where: { id: { in: fallbackIds } },
+        select: {
+          id: true,
+          clientId: true,
+          name: true,
+          shuffle: true,
+          trackCount: true,
+          aiIntrosReadyAt: true,
+          aiIntrosAttemptAt: true,
+        },
+      })
+    : []
+  const fallbackById = new Map(fallbackPlaylists.map((playlist) => [playlist.id, playlist]))
+
+  for (const rs of radioStreams) {
+    const every = Number(rs.aiPresenterEvery) || 3
+    const playlists = [...rs.playlists]
+    if (rs.scheduleFallbackPlaylistId) {
+      const fallback = fallbackById.get(rs.scheduleFallbackPlaylistId)
+      if (fallback && fallback.clientId === rs.clientId) playlists.push(fallback)
+    }
+
+    for (const playlist of playlists) {
+      const candidate = candidateFromPlaylist(rs.clientId, playlist, every)
+      if (!candidate) continue
+      const key = `${candidate.clientId}:${candidate.playlistId}`
+      if (!byPlaylist.has(key)) byPlaylist.set(key, candidate)
+    }
+  }
+
   return [...byPlaylist.values()]
 }
 
@@ -105,6 +201,7 @@ async function prepareCandidate(candidate: Candidate): Promise<void> {
   const snapshot = await loadPlaylistSnapshot(candidate.clientId, candidate.playlistId)
   if (!snapshot) return
   if (snapshot.playlist.shuffle) return
+  if (!canPrepareIntros(snapshot.entries.length, snapshot.every)) return
   if (snapshot.playlist.aiIntrosKey === snapshot.key && snapshot.playlist.aiIntrosReadyAt) {
     return
   }
@@ -174,6 +271,7 @@ export async function prepareScheduledPlaylistNow(
 
     const snapshot = await loadPlaylistSnapshot(clientId, playlistId)
     if (!snapshot) return
+    if (!canPrepareIntros(snapshot.entries.length, snapshot.every)) return
     if (snapshot.playlist.aiIntrosKey === snapshot.key && snapshot.playlist.aiIntrosReadyAt) {
       return
     }

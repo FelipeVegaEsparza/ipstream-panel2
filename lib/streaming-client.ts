@@ -268,6 +268,15 @@ export const streamingClient = {
       { method: 'DELETE' }
     )
   },
+  listAiIntros: async (clientId: string, playlistId?: string | null) => {
+    const params = new URLSearchParams()
+    if (playlistId) params.set('playlistId', playlistId)
+    const query = params.toString()
+    return request(
+      await resolveTarget('radio', clientId),
+      `/api/streams/${encodeURIComponent(clientId)}/ai-intros${query ? `?${query}` : ''}`
+    )
+  },
   uploadAiIntro: async (
     clientId: string,
     file: File,
