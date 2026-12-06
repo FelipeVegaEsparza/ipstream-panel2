@@ -1,5 +1,11 @@
 let analyser: AnalyserNode | null = null
+let context: AudioContext | null = null
 let graphState: 'idle' | 'ready' | 'failed' = 'idle'
+
+/** Reanuda el AudioContext si el sistema lo suspendió (cambio de app, etc.). */
+export function resumeAudioGraph(): void {
+  if (context && context.state === 'suspended') void context.resume()
+}
 
 /**
  * Crea una sola vez el grafo Web Audio para el elemento de audio compartido
@@ -11,7 +17,10 @@ let graphState: 'idle' | 'ready' | 'failed' = 'idle'
  * siempre en la sesión.
  */
 export function ensureAudioGraph(audio: HTMLAudioElement): AnalyserNode | null {
-  if (graphState === 'ready') return analyser
+  if (graphState === 'ready') {
+    resumeAudioGraph()
+    return analyser
+  }
 
   try {
     const Ctx =
@@ -24,6 +33,7 @@ export function ensureAudioGraph(audio: HTMLAudioElement): AnalyserNode | null {
     }
 
     const ctx = new Ctx()
+    context = ctx
     const source = ctx.createMediaElementSource(audio)
     const node = ctx.createAnalyser()
     node.fftSize = 512
@@ -34,16 +44,23 @@ export function ensureAudioGraph(audio: HTMLAudioElement): AnalyserNode | null {
     node.connect(gain)
     gain.connect(ctx.destination)
 
-    const resume = () => {
-      if (ctx.state === 'suspended') void ctx.resume()
-    }
+    const resume = () => resumeAudioGraph()
     audio.addEventListener('play', resume)
     window.addEventListener('pointerdown', resume, { once: true })
+    // iOS/Chrome suspenden el AudioContext al ocultar la pestaña; sin reanudar
+    // el elemento sigue "reproduciendo" pero deja de sonar.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') resumeAudioGraph()
+    })
+    ctx.addEventListener('statechange', () => {
+      if (ctx.state === 'suspended' && !audio.paused) resumeAudioGraph()
+    })
 
     analyser = node
     graphState = 'ready'
   } catch {
     analyser = null
+    context = null
     graphState = 'failed'
   }
   return analyser

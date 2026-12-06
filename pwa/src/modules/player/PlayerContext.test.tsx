@@ -10,6 +10,10 @@ class MockAudio {
   preload = ''
   crossOrigin: string | null = null
   paused = true
+  error: unknown = null
+  ended = false
+  readyState = 4
+  currentTime = 0
   private listeners: Record<string, Array<() => void>> = {}
 
   constructor() {
@@ -26,6 +30,11 @@ class MockAudio {
 
   private emit(type: string) {
     for (const cb of this.listeners[type] ?? []) cb()
+  }
+
+  /** Simula un evento del media element desde el test. */
+  dispatch(type: string) {
+    this.emit(type)
   }
 
   load() {
@@ -106,5 +115,55 @@ describe('PlayerContext', () => {
     await flush()
 
     expect(MockAudio.pauseCalls).toBe(0)
+  })
+
+  it('reconecta la misma fuente cuando el elemento emite error', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      render(
+        <mod.PlayerProvider>
+          <Access />
+        </mod.PlayerProvider>
+      )
+      const audio = MockAudio.instances[0]!
+
+      act(() => playerRef!.setStreamUrl('https://x/A'))
+      act(() => playerRef!.play())
+      await flush()
+
+      audio.error = { code: 2 }
+      act(() => audio.dispatch('error'))
+
+      await act(async () => {
+        vi.advanceTimersByTime(1_000)
+        await Promise.resolve()
+      })
+
+      // Se fuerza una conexión nueva (cache-buster) sobre la misma URL lógica.
+      expect(audio.src.startsWith('https://x/A?_r=')).toBe(true)
+      expect(audio.paused).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('play() vuelve a montar la fuente si quedó caída', async () => {
+    render(
+      <mod.PlayerProvider>
+        <Access />
+      </mod.PlayerProvider>
+    )
+    const audio = MockAudio.instances[0]!
+
+    act(() => playerRef!.setStreamUrl('https://x/A'))
+    act(() => playerRef!.play())
+    await flush()
+    expect(audio.src).toBe('https://x/A')
+
+    audio.error = { code: 4 }
+    act(() => playerRef!.play())
+
+    expect(audio.src.startsWith('https://x/A?_r=')).toBe(true)
+    expect(audio.paused).toBe(false)
   })
 })
