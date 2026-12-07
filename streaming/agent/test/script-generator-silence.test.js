@@ -83,3 +83,21 @@ test('reporta track_id y playlist_id en on_track para reanudar playlists', () =>
   assert.ok(script.includes('list.assoc(default="", "playlist_id", m)'))
   assert.ok(script.includes('track-started?track=#{track}&playlist=#{playlist}'))
 })
+
+test('no escapa $ en contraseñas (Liquidsoap lo trata como literal)', () => {
+  const script = generateLiquidsoapScript(baseArgs({
+    harborPassword: '$Sarakata1976',
+    sourcePassword: '$fuente2026',
+  }))
+  assert.ok(script.includes('password="$Sarakata1976"'))
+  assert.ok(script.includes('password="$fuente2026"'))
+  assert.ok(!script.includes('\\$Sarakata1976'))
+  assert.ok(!script.includes('\\$fuente2026'))
+})
+
+test('escapa backslash y comilla en contraseñas', () => {
+  const script = generateLiquidsoapScript(baseArgs({
+    harborPassword: 'a\\b"c',
+  }))
+  assert.ok(script.includes('password="a\\\\b\\"c"'))
+})
