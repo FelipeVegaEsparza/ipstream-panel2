@@ -303,10 +303,12 @@ function sanitizeForLiquidsoap(s) {
   if (typeof s !== 'string') return ''
   // Liquidsoap 2.x usa `#{...}` para interpolar: `$` es literal y un `\$`
   // queda con el backslash (rompía contraseñas/URLs que contienen `$`).
-  // Solo escapamos backslash y comilla.
+  // Solo escapamos backslash y comilla; neutralizamos `#{` para que un
+  // nombre/password no pueda inyectar código en el script.
   return s
     .replace(/\\/g, '\\\\')
     .replace(/"/g, '\\"')
+    .replace(/#\{/g, '#')
     .replace(/[\r\n]/g, ' ')
     .slice(0, 100)
 }

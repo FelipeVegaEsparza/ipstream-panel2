@@ -469,6 +469,7 @@ export function useLiveConsole(
   const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const statsRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const reconnectRef = useRef(false)
+  const reconnectAttemptsRef = useRef(0)
   const currentDeckRef = useRef<DeckId>('A')
   const nowPlayingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [current, setCurrent] = useState<{
@@ -1436,6 +1437,7 @@ export function useLiveConsole(
   const handleRemoteEnd = useCallback(async (reason: string) => {
     clearTimers()
     reconnectRef.current = false
+    reconnectAttemptsRef.current = 0
     const transport = transportRef.current
     transportRef.current = null
     if (transport) await transport.stop()
@@ -1484,6 +1486,7 @@ export function useLiveConsole(
 
     await transport.start(engine.stream, session)
     setSessionState('live')
+    reconnectAttemptsRef.current = 0
 
     heartbeatRef.current = setInterval(async () => {
       try {
@@ -1497,6 +1500,12 @@ export function useLiveConsole(
         }
       } catch (err) {
         if (!reconnectRef.current) {
+          if (reconnectAttemptsRef.current >= 2) {
+            setSessionState('error')
+            setSessionError('No se pudo reconectar la sesión en vivo. Revisá el slot/password y volvé a salir al aire.')
+            return
+          }
+          reconnectAttemptsRef.current += 1
           reconnectRef.current = true
           setSessionState('reconnecting')
           setSessionError(err instanceof Error ? err.message : 'Se perdió la sesión')
@@ -1529,6 +1538,12 @@ export function useLiveConsole(
           await handleRemoteEnd('silence')
           return
         }
+        if (reconnectAttemptsRef.current >= 2) {
+          setSessionState('error')
+          setSessionError(next.error ?? 'No se pudo reconectar la sesión en vivo')
+          return
+        }
+        reconnectAttemptsRef.current += 1
         reconnectRef.current = true
         setSessionState('reconnecting')
         setSessionError(next.error ?? 'Error de transporte')
@@ -1555,6 +1570,7 @@ export function useLiveConsole(
     if (!engineRef.current) return
     setSessionState('preparing')
     setSessionError(null)
+    reconnectAttemptsRef.current = 0
     try {
       const session = await createSession()
       try {
@@ -1596,6 +1612,7 @@ export function useLiveConsole(
     if (!session) return
     setSessionState('reconnecting')
     setSessionError(null)
+    reconnectAttemptsRef.current = 0
     try {
       const transport = transportRef.current
       if (transport) await transport.stop()

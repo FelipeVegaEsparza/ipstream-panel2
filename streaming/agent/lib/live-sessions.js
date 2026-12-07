@@ -4,7 +4,7 @@
 
 import { logger } from './logger.js'
 import { config } from './config.js'
-import { stopBridge } from './live-bridge.js'
+import { stopBridge, startBridge, bridgeExitDecision } from './live-bridge.js'
 
 // sessionId -> session
 const sessions = new Map()
@@ -12,6 +12,9 @@ const sessions = new Map()
 const slots = new Map()
 // sessionId -> { reason, at } para avisar al panel por qué terminó la sesión.
 const recentEnds = new Map()
+
+/** Reintentos internos del puente antes de cerrar la sesión. */
+const MAX_BRIDGE_RESTARTS = 3
 
 let sweepTimer = null
 
@@ -107,6 +110,8 @@ export function getRecentEndReason(sessionId) {
 /** Detiene el puente y libera la sesión. Seguro de llamar más de una vez. */
 export async function endSession(session, reason = null) {
   if (!session) return
+  if (session.ended) return
+  session.ended = true
   if (reason) recentEnds.set(session.sessionId, { reason, at: Date.now() })
   try {
     if (reason && session.closeWithReason) session.closeWithReason(reason)
@@ -114,6 +119,48 @@ export async function endSession(session, reason = null) {
   } catch {}
   await stopBridge(session)
   removeSession(session.sessionId)
+}
+
+/**
+ * Recuperación automática del puente: si FFmpeg muere por un error
+ * transitorio, lo reintenta con backoff. Si el harbor rechaza las credenciales
+ * (401/403) o se agotan los intentos, cierra la sesión con un motivo para que
+ * la consola muestre el error en vez de quedarse "en vivo" sin audio.
+ */
+export function attachBridgeRecovery(session, mode = session.transport) {
+  session.bridgeRestarts = session.bridgeRestarts || 0
+  session.onBridgeExit = async ({ stderr } = {}) => {
+    if (session.ended) return
+    const decision = bridgeExitDecision({
+      stderr,
+      attempts: session.bridgeRestarts,
+      max: MAX_BRIDGE_RESTARTS,
+    })
+    if (decision === 'auth') {
+      await endSession(session, 'bridge_auth')
+      return
+    }
+    if (decision === 'fail') {
+      await endSession(session, 'bridge_error')
+      return
+    }
+    session.bridgeRestarts += 1
+    const delay = 1000 * session.bridgeRestarts
+    logger.info(
+      { sessionId: session.sessionId, attempt: session.bridgeRestarts, delay },
+      'Reintentando puente live'
+    )
+    setTimeout(() => {
+      if (session.ended) return
+      startBridge(session, mode).catch((err) => {
+        logger.warn(
+          { err: err.message, sessionId: session.sessionId },
+          'No se pudo reintentar el puente live'
+        )
+        void session.onBridgeExit?.({ stderr: err.message })
+      })
+    }, delay)
+  }
 }
 
 export async function sweepStaleSessions(onStale) {

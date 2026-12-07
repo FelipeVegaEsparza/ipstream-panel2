@@ -14,6 +14,7 @@ import {
   getRecentEndReason,
   getSession,
   touchSession,
+  attachBridgeRecovery,
 } from '../lib/live-sessions.js'
 import { startBridge, writeBridgeChunk } from '../lib/live-bridge.js'
 
@@ -161,6 +162,7 @@ export default async function liveRoutes(app) {
     session.closeWithReason = (reason) => {
       try { socket.close(4410, reason) } catch {}
     }
+    attachBridgeRecovery(session, 'websocket')
 
     try {
       await startBridge(session, 'websocket')

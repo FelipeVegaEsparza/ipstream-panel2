@@ -101,3 +101,9 @@ test('escapa backslash y comilla en contraseñas', () => {
   }))
   assert.ok(script.includes('password="a\\\\b\\"c"'))
 })
+
+test('neutraliza #{ en nombres para no interpolar en Liquidsoap', () => {
+  const script = generateLiquidsoapScript(baseArgs({ clientName: 'Radio #{x}' }))
+  assert.ok(script.includes('name="Radio #x}"'))
+  assert.ok(!script.includes('#{x}'))
+})

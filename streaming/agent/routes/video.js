@@ -19,7 +19,7 @@ import { enqueueVideoNormalization, requeueNonConformantTracks } from '../lib/vi
 import { startEncoder, stopEncoder, getEncoderStatus, getAllEncoders, generatePlaylist, autoStartVideoStreams, ENCODER_CONTAINER, getRelayIngestUrl, startTranscoder, stopTranscoder, getTranscoderStatus, resolvePlaylistEntries } from '../lib/video-encoder.js'
 import { startTracking, stopTracking, getTrackHistory, detectAndLogVideoTrack } from '../lib/track-history-video.js'
 import { countVideoViewers } from '../lib/video-viewers.js'
-import { getSessionByStream, endSession } from '../lib/live-sessions.js'
+import { getSessionByStream, endSession, attachBridgeRecovery } from '../lib/live-sessions.js'
 import { startBridge } from '../lib/live-bridge.js'
 
 // Directorio de video compartido con el contenedor video-encoder.
@@ -91,8 +91,10 @@ export default async function videoRoutes(fastify) {
         reply.type('text/plain').send('-1')
         return
       }
+      attachBridgeRecovery(session, 'whip')
       startBridge(session, 'whip').catch((err) => {
         logger.error({ err: err.message, sessionId: session.sessionId }, 'Live bridge start failed')
+        void session.onBridgeExit?.({ stderr: err.message })
       })
       reply.send({ code: 0, message: 'OK' })
       return

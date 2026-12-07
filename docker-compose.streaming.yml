@@ -99,7 +99,9 @@ services:
     networks:
       - ipstream-net
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/v1/versions"]
+      # La imagen de SRS no trae curl/wget; usamos el /dev/tcp de bash para
+      # verificar que el API HTTP esté escuchando (evita falsos "unhealthy").
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
       interval: 30s
       timeout: 5s
       retries: 3

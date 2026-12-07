@@ -4,7 +4,7 @@
 
 import { exec } from 'child_process'
 import { promisify } from 'util'
-import { startStream, stopStream, restartStream, isProcessRunning, regenerateScript, regenerateM3u, getHarborPort, getRadioDjs } from '../lib/liquidsoap.js'
+import { startStream, stopStream, restartStream, isProcessRunning, regenerateM3u, applyScriptIfNeeded, getHarborPort, getRadioDjs } from '../lib/liquidsoap.js'
 
 const execp = promisify(exec)
 import { deployIcecastConfig } from '../lib/icecast-config.js'
@@ -765,6 +765,14 @@ export default async function streamRoutes(app) {
       if (!name || !password) {
         return reply.code(400).send({ error: 'name y password son requeridos' })
       }
+      // `#{` inicia interpolación en los strings del .liq; un password con esa
+      // secuencia haría que el harbor no coincida con el que usa la consola.
+      if (typeof password !== 'string' || /[\r\n]|#\{/.test(password)) {
+        return reply.code(400).send({
+          error: 'password_invalid',
+          message: 'El password no puede contener saltos de línea ni la secuencia "#{"',
+        })
+      }
 
       const planMaxDjs = await getPlanMaxDjs(clientId)
 
@@ -800,8 +808,17 @@ export default async function streamRoutes(app) {
         [id, clientId, name, mount, priority ?? 1, passwordEnc, finalRole]
       )
 
+      // Aplicar el nuevo slot al stream en ejecución. Sin esto el harbor del
+      // slot no existe hasta el próximo reinicio y la consola recibe 404.
+      let applied = { restarted: false }
+      try {
+        applied = await applyScriptIfNeeded(clientId)
+      } catch (err) {
+        logger.warn({ err, clientId, djId: id }, 'No se pudo aplicar el nuevo slot al stream')
+      }
+
       logger.info({ clientId, djId: id, name, mount, role: finalRole, priority, planMaxDjs }, 'DJ slot creado')
-      return { ok: true, id, name, mount, priority, role: finalRole, planMaxDjs }
+      return { ok: true, id, name, mount, priority, role: finalRole, planMaxDjs, restarted: Boolean(applied?.restarted) }
     } catch (err) {
       logger.error({ err, clientId }, 'Error creando DJ slot')
       return reply.code(500).send({ error: err.message })
@@ -852,6 +869,12 @@ export default async function streamRoutes(app) {
         sets.push('role = ?'); params.push(updates.role)
       }
       if (updates.password) {
+        if (typeof updates.password !== 'string' || /[\r\n]|#\{/.test(updates.password)) {
+          return reply.code(400).send({
+            error: 'password_invalid',
+            message: 'El password no puede contener saltos de línea ni la secuencia "#{"',
+          })
+        }
         const passwordEnc = encrypt(updates.password)
         sets.push('passwordEnc = ?'); params.push(passwordEnc)
       }
@@ -868,11 +891,12 @@ export default async function streamRoutes(app) {
         )
         logger.info({ clientId, djId, updates: Object.keys(updates) }, 'DJ slot actualizado')
 
-        // Regenerar script para aplicar cambios
+        // Aplicar cambios (password/mount) al stream en ejecución. Si hay un DJ
+        // en vivo no se reinicia; el cambio se aplica en el próximo reinicio.
         try {
-          await regenerateScript(clientId)
+          await applyScriptIfNeeded(clientId)
         } catch (err) {
-          logger.warn({ err, clientId }, 'Error regenerando script tras update DJ')
+          logger.warn({ err, clientId }, 'Error aplicando script tras update DJ')
         }
       }
 
@@ -907,14 +931,14 @@ export default async function streamRoutes(app) {
       )
       if (result.affectedRows === 0) return reply.code(404).send({ error: 'dj_not_found' })
 
-      // Regenerar el script para que el .liq no incluya el input.harbor() del
-      // DJ eliminado. Si no, el harbor input queda corriendo hasta el próximo
-      // restart de liquidsoap (mantiene el puerto y password viejos).
+      // Regenerar y aplicar el script para que el .liq no incluya el
+      // input.harbor() del DJ eliminado. Si hay un DJ en vivo no se reinicia;
+      // el cambio se aplica en el próximo reinicio.
       try {
-        await regenerateScript(clientId)
-        logger.info({ clientId, djId }, 'DJ slot eliminado + script regenerado')
+        await applyScriptIfNeeded(clientId)
+        logger.info({ clientId, djId }, 'DJ slot eliminado + script aplicado')
       } catch (err) {
-        logger.warn({ err, clientId, djId }, 'DJ slot eliminado, pero regenerateScript falló (se arregla en próximo restart)')
+        logger.warn({ err, clientId, djId }, 'DJ slot eliminado, pero applyScriptIfNeeded falló (se arregla en próximo restart)')
       }
 
       return { ok: true }

@@ -97,7 +97,17 @@ export async function startBridge(session, mode = session.transport) {
     if (code && code !== 0) {
       logger.warn({ sessionId: session.sessionId, stderr }, 'Puente live salió con error')
     }
-    if (session.bridge?.child === child) session.bridge = null
+    const wasCurrent = session.bridge?.child === child
+    if (wasCurrent) session.bridge = null
+    // Solo notificamos fallos inesperados: `stopBridge` limpia `session.bridge`
+    // antes de matar el proceso, así que un cierre intencional no reintenta.
+    if (wasCurrent && code && code !== 0) {
+      try {
+        session.onBridgeExit?.({ code, signal, stderr })
+      } catch (err) {
+        logger.warn({ err: err.message, sessionId: session.sessionId }, 'onBridgeExit falló')
+      }
+    }
   })
 
   return session.bridge
@@ -133,6 +143,18 @@ export async function stopBridge(session) {
 
 export function isBridgeRunning(session) {
   return Boolean(session.bridge?.child)
+}
+
+/**
+ * Decide qué hacer cuando el puente FFmpeg termina con error.
+ * - `auth`: el harbor rechazó las credenciales (reintentar no sirve).
+ * - `retry`: error transitorio; reintentar mientras queden intentos.
+ * - `fail`: se agotaron los reintentos.
+ */
+export function bridgeExitDecision({ stderr = '', attempts = 0, max = 3 } = {}) {
+  if (/401|403|unauthorized|forbidden/i.test(String(stderr))) return 'auth'
+  if (attempts >= max) return 'fail'
+  return 'retry'
 }
 
 /** Extrae PIDs de FFmpeg que publican al harbor desde la salida de `ps`. */
