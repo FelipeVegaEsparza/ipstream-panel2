@@ -79,9 +79,10 @@ test('aplica ganancia estática ReplayGain a música y jingles', () => {
 test('reporta track_id y playlist_id en on_track para reanudar playlists', () => {
   const script = generateLiquidsoapScript(baseArgs())
   assert.match(script, /autodj\.on_track\(fun \(m\) ->/)
+  assert.match(script, /begin[\s\S]*list\.assoc\(default="", "track_id", m\)[\s\S]*end/)
   assert.ok(script.includes('list.assoc(default="", "track_id", m)'))
   assert.ok(script.includes('list.assoc(default="", "playlist_id", m)'))
-  assert.ok(script.includes('track-started?track=#{track}&playlist=#{playlist}'))
+  assert.ok(script.includes('track-started?track=#{trackId}&playlist=#{playlistId}'))
 })
 
 test('no escapa $ en contraseñas (Liquidsoap lo trata como literal)', () => {

@@ -149,9 +149,11 @@ ${sourceName}.on_blank(synchronous=false, fun () -> ${silenceCallbackCmd(djMount
   function trackStartCmd() {
     const url = `${agentBase}/api/streams/${safeClient}/track-started`
     return `thread.run(fun () ->
-  let track = list.assoc(default="", "track_id", m)
-  let playlist = list.assoc(default="", "playlist_id", m)
-  ignore(http.post("${url}?track=#{track}&playlist=#{playlist}", headers=[("X-Harbor-Token", "${safeCallbackToken}")], timeout=3.0))
+  begin
+    let trackId = list.assoc(default="", "track_id", m)
+    let playlistId = list.assoc(default="", "playlist_id", m)
+    ignore(http.post("${url}?track=#{trackId}&playlist=#{playlistId}", headers=[("X-Harbor-Token", "${safeCallbackToken}")], timeout=3.0))
+  end
 , on_error=fun (_) -> ())`
   }
 
