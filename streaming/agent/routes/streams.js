@@ -409,9 +409,13 @@ export default async function streamRoutes(app) {
    * POST /api/streams/:clientId/track-started
    * Llamado por Liquidsoap (on_track del AutoDJ) cuando arranca un track.
    * Guarda currentTrackStartedAt = NOW() para derivar elapsed en now-playing.
+   * Si el request viene anotado con track_id/playlist_id (entradas del m3u),
+   * además actualiza el cursor de reanudación de esa playlist.
    */
   app.post('/api/streams/:clientId/track-started', async (request, reply) => {
     const { clientId } = request.params
+    const trackId = typeof request.query?.track === 'string' ? request.query.track : ''
+    const playlistId = typeof request.query?.playlist === 'string' ? request.query.playlist : ''
     try {
       const [rsRows] = await pool.query(
         `SELECT id FROM radio_streams WHERE clientId = ? LIMIT 1`,
@@ -422,6 +426,17 @@ export default async function streamRoutes(app) {
         `UPDATE radio_streams SET currentTrackStartedAt = NOW(3), updatedAt = NOW() WHERE clientId = ?`,
         [clientId]
       )
+      if (trackId && playlistId) {
+        // El JOIN garantiza que el tema pertenece a la playlist (el m3u es
+        // generado por el agente, pero puede quedar desactualizado).
+        await pool.query(
+          `UPDATE playlists p
+             JOIN playlist_entries pe ON pe.playlistId = p.id AND pe.trackId = ?
+              SET p.lastPlayedTrackId = ?, p.resumePending = 0, p.resumeUpdatedAt = NOW()
+            WHERE p.id = ? AND p.clientId = ?`,
+          [trackId, trackId, playlistId, clientId]
+        )
+      }
       return { ok: true }
     } catch (err) {
       logger.error({ err, clientId }, 'track-started: error')

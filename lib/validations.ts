@@ -337,6 +337,7 @@ export const streamingPlaylistUpdateSchema = z.object({
   name: z.string().min(1).max(100).optional(),
   description: z.string().max(1000).nullable().optional(),
   repeat: z.boolean().optional(),
+  alwaysStartFromTop: z.boolean().optional(),
   introJingleId: z.string().min(1).nullable().optional(),
   outroJingleId: z.string().min(1).nullable().optional(),
 })

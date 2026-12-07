@@ -1312,6 +1312,14 @@ model Playlist {
   isActive      Boolean  @default(false) // solo una activa por radio
   shuffle       Boolean  @default(false)
   repeat        Boolean  @default(true) // default true para AutoDJ
+  // Posición de reanudación: cuando la playlist se pausa (franja programada,
+  // reinicio del stream) y vuelve, arranca por el tema siguiente al último
+  // reproducido. `resumePending` se activa al reanudar y se limpia cuando
+  // empieza el primer tema; `alwaysStartFromTop` desactiva la reanudación.
+  lastPlayedTrackId  String?   @db.VarChar(191)
+  resumePending      Boolean   @default(false)
+  resumeUpdatedAt    DateTime?
+  alwaysStartFromTop Boolean   @default(false)
   // Estadísticas
   totalDuration Int? // segundos, recalculado al cambiar tracks
   trackCount    Int      @default(0)

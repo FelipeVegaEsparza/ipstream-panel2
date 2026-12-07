@@ -4,7 +4,7 @@
 
 import { pool } from '../lib/db.js'
 import { logger } from '../lib/logger.js'
-import { regenerateM3u, applyScriptIfNeeded, queuePlaylistTransitions } from '../lib/liquidsoap.js'
+import { regenerateM3u, applyScriptIfNeeded, queuePlaylistTransitions, markResumePending } from '../lib/liquidsoap.js'
 import { isTimeInSlotDays, getNextSlots, slotDays } from '../lib/time.js'
 import { resolveSelfServerId } from '../lib/self-server.js'
 import crypto from 'crypto'
@@ -366,6 +366,8 @@ async function applyScheduleForClient(clientId) {
       'UPDATE radio_streams SET scheduleFallbackPlaylistId = NULL WHERE clientId = ?',
       [clientId]
     )
+    // Retomar la playlist de respaldo por donde quedó (tema siguiente).
+    await markResumePending(clientId)
     try {
       await applyScriptIfNeeded(clientId)
     } catch (err) {
@@ -404,6 +406,10 @@ async function applyScheduleForClient(clientId) {
   // Desactivar la playlist anterior y activar la nueva
   await pool.query('UPDATE playlists SET isActive = 0 WHERE clientId = ? AND isActive = 1', [clientId])
   await pool.query('UPDATE playlists SET isActive = 1 WHERE id = ?', [scheduledPlaylistId])
+
+  // Retomar la playlist programada por donde quedó (tema siguiente) si ya
+  // había sonado antes; si es su primera vez, arranca desde el inicio.
+  await markResumePending(clientId)
 
   // Regenerar el m3u y aplicar el script si cambió (repeat, jingles). El
   // script solo se reescribe/reinicia si sus opciones dependen de la playlist.

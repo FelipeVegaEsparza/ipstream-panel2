@@ -4,7 +4,7 @@
 
 import { pool } from '../lib/db.js'
 import { logger } from '../lib/logger.js'
-import { regenerateM3u, applyScriptIfNeeded, queuePlaylistTransitions } from '../lib/liquidsoap.js'
+import { regenerateM3u, applyScriptIfNeeded, queuePlaylistTransitions, markResumePending } from '../lib/liquidsoap.js'
 import { deleteJingleFile } from '../lib/files.js'
 import crypto from 'crypto'
 
@@ -24,7 +24,7 @@ export default async function playlistRoutes(app) {
     const { clientId } = request.params
     const [rows] = await pool.query(
       `SELECT p.id, p.name, p.description, p.isActive, p.shuffle, p.\`repeat\`, p.trackCount,
-              p.totalDuration, p.createdAt, p.updatedAt,
+              p.totalDuration, p.alwaysStartFromTop, p.createdAt, p.updatedAt,
               (SELECT COUNT(*) FROM playlist_entries pe WHERE pe.playlistId = p.id) AS entryCount
        FROM playlists p
        WHERE p.clientId = ?
@@ -139,7 +139,7 @@ export default async function playlistRoutes(app) {
    */
   app.patch('/api/streams/:clientId/playlists/:id', async (request, reply) => {
     const { clientId, id } = request.params
-    const { name, description, repeat, introJingleId, outroJingleId } = request.body || {}
+    const { name, description, repeat, alwaysStartFromTop, introJingleId, outroJingleId } = request.body || {}
 
     const sets = []
     const params = []
@@ -152,6 +152,10 @@ export default async function playlistRoutes(app) {
     // en orden normal y el orden real vive en playlist_entries.
     sets.push('shuffle = 0')
     if (typeof repeat === 'boolean') { sets.push('`repeat` = ?'); params.push(repeat ? 1 : 0) }
+    if (typeof alwaysStartFromTop === 'boolean') {
+      sets.push('alwaysStartFromTop = ?')
+      params.push(alwaysStartFromTop ? 1 : 0)
+    }
 
     async function validateAudio(kind, value) {
       if (value === null) return null
@@ -298,6 +302,8 @@ export default async function playlistRoutes(app) {
     }
 
     // Regenerar m3u y aplicar el script (repeat, jingles) al stream si cambió.
+    // Si la playlist ya había sonado, retoma por el tema siguiente.
+    await markResumePending(clientId)
     try {
       await applyScriptIfNeeded(clientId)
     } catch (err) {

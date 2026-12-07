@@ -11,6 +11,7 @@ import { decrypt, isEncrypted } from './encryption.js'
 import { listAiIntroFiles, clientAiIntrosDir, specialAudioExists, specialAudioPath } from './files.js'
 import { aiLayersEnabled, buildAiLayerLines } from './m3u-layers.js'
 import { buildSpecialBlock, insertionPositions, isSpecialInWindow, todayInTimezone } from './special-schedule.js'
+import { rotateAfterTrack, annotatedTrackUri } from './playlist-order.js'
 import { telnetCommand, isAnyHarborSourceConnected } from './liquidsoap-telnet.js'
 
 const execp = promisify(exec)
@@ -261,6 +262,22 @@ export async function applyScriptIfNeeded(clientId) {
   return { ...result, restarted: true }
 }
 
+/**
+ * Marca la playlist activa para que la próxima generación del m3u arranque
+ * después del último tema reproducido. Se usa al activar una playlist (fin de
+ * franja, programación, activación manual) y al arrancar el stream en frío, así
+ * un reinicio también retoma en vez de volver al primer tema.
+ */
+export async function markResumePending(clientId) {
+  await pool.query(
+    `UPDATE playlists
+        SET resumePending = 1
+      WHERE clientId = ? AND isActive = 1
+        AND alwaysStartFromTop = 0 AND lastPlayedTrackId IS NOT NULL`,
+    [clientId]
+  )
+}
+
 export async function startStream(clientId) {
   // Si ya hay un start en curso para este cliente, esperamos su resultado
   // y devolvemos lo mismo (o re-lanzamos su error).
@@ -281,6 +298,10 @@ export async function startStream(clientId) {
     if (status.running) {
       throw new Error(`Stream ya está corriendo (PID ${status.pid}). Usa /restart para reiniciar.`)
     }
+
+    // Arranque en frío: retomar la playlist activa por donde quedó (si tiene
+    // cursor y no está configurada para empezar siempre desde el tema 1).
+    await markResumePending(clientId)
 
     const { path, hasPlaylist } = await regenerateScript(clientId)
     if (!hasPlaylist) {
@@ -394,7 +415,8 @@ async function getActivePlaylist(clientId) {
 
 export async function regenerateM3u(clientId) {
   const [activeRows] = await pool.query(
-    `SELECT id FROM playlists WHERE clientId = ? AND isActive = 1 LIMIT 1`,
+    `SELECT id, lastPlayedTrackId, resumePending, alwaysStartFromTop
+       FROM playlists WHERE clientId = ? AND isActive = 1 LIMIT 1`,
     [clientId]
   )
 
@@ -412,6 +434,9 @@ export async function regenerateM3u(clientId) {
   }
 
   const playlistId = activeRows[0].id
+  const lastPlayedTrackId = activeRows[0].lastPlayedTrackId || null
+  const resumePending = Boolean(activeRows[0].resumePending)
+  const alwaysStartFromTop = Boolean(activeRows[0].alwaysStartFromTop)
   const [entries] = await pool.query(
     `SELECT t.id AS trackId, t.fileName, t.title, t.artist, t.duration FROM playlist_entries pe
      JOIN tracks t ON t.id = pe.trackId
@@ -419,6 +444,19 @@ export async function regenerateM3u(clientId) {
      ORDER BY pe.\`order\` ASC`,
     [playlistId]
   )
+
+  // Reanudar por donde quedó: si la playlist quedó marcada para retomar,
+  // rotamos el orden para que el primer tema sea el siguiente al último
+  // reproducido. Si no se puede (sin cursor o tema eliminado), se limpia la
+  // marca y se arranca desde el principio.
+  const rotatedEntries =
+    resumePending && !alwaysStartFromTop
+      ? rotateAfterTrack(entries, lastPlayedTrackId)
+      : null
+  if (resumePending && !rotatedEntries) {
+    await pool.query('UPDATE playlists SET resumePending = 0 WHERE id = ?', [playlistId])
+  }
+  const orderedEntries = rotatedEntries || entries
   const [rsRows] = await pool.query(
     `SELECT rs.aiPresenterEnabled, rs.aiPresenterEvery,
             rs.capsuleAutoDjEnabled, rs.capsulePlayEvery, rs.capsulePlayCount,
@@ -523,8 +561,8 @@ export async function regenerateM3u(clientId) {
   // Incluir #EXTINF con el título/artista para que liquidsoap propague la
   // metadata a Icecast (imprescindible cuando el MP3 no trae tags ID3).
   const lines = ['#EXTM3U']
-  for (let index = 0; index < entries.length; index++) {
-    const e = entries[index]
+  for (let index = 0; index < orderedEntries.length; index++) {
+    const e = orderedEntries[index]
     lines.push(...buildAiLayerLines({
       trackId: e.trackId,
       introByTrack: aiByTrack,
@@ -533,7 +571,9 @@ export async function regenerateM3u(clientId) {
     const label = e.artist ? `${e.artist} - ${e.title || ''}` : (e.title || '')
     const dur = e.duration ? Math.round(e.duration) : -1
     lines.push(`#EXTINF:${dur},${label}`)
-    lines.push(join(mp3Dir, e.fileName))
+    lines.push(
+      annotatedTrackUri(e.trackId, playlistId, join(mp3Dir, e.fileName))
+    )
 
     const specialBlock = specialBlocks.get(index + 1)
     if (specialBlock) lines.push(...specialBlock)
@@ -553,10 +593,23 @@ export async function regenerateM3u(clientId) {
   }
   await writeFile(m3uPath, lines.join('\n') + '\n', { mode: 0o644 })
   logger.info(
-    { clientId, m3uPath, trackCount: entries.length, specialsApplied: specialsApplied.length, specialsSkipped: specialsSkipped.length },
+    {
+      clientId,
+      m3uPath,
+      trackCount: orderedEntries.length,
+      resumed: Boolean(rotatedEntries),
+      specialsApplied: specialsApplied.length,
+      specialsSkipped: specialsSkipped.length,
+    },
     'm3u regenerado'
   )
-  return { active: true, trackCount: entries.length, specialsApplied, specialsSkipped }
+  return {
+    active: true,
+    trackCount: orderedEntries.length,
+    resumed: Boolean(rotatedEntries),
+    specialsApplied,
+    specialsSkipped,
+  }
 }
 
 export async function regenerateAiIntrosM3u(clientId) {

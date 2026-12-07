@@ -704,6 +704,32 @@ try {
   logger.info({ err: err.message }, 'Columna currentTrackStartedAt en radio_streams (ya existía o ignorado)')
 }
 
+// Columnas de reanudación de playlist: el agente las usa para rotar el m3u
+// cuando una playlist vuelve después de una franja o un reinicio. Prisma las
+// crea en el panel, pero el agente no debe depender del orden de despliegue.
+for (const [column, definition] of [
+  ['lastPlayedTrackId', 'VARCHAR(191) NULL'],
+  ['resumePending', 'TINYINT(1) NOT NULL DEFAULT 0'],
+  ['resumeUpdatedAt', 'DATETIME NULL'],
+  ['alwaysStartFromTop', 'TINYINT(1) NOT NULL DEFAULT 0'],
+]) {
+  try {
+    const [cols] = await pool.query(
+      `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'playlists' AND COLUMN_NAME = ?`,
+      [column]
+    )
+    if (cols.length === 0) {
+      await pool.query(`ALTER TABLE playlists ADD COLUMN ${column} ${definition}`)
+      logger.info({ column }, 'Columna de reanudación en playlists asegurada')
+    } else {
+      logger.info({ column }, 'Columna de reanudación en playlists (ya existía)')
+    }
+  } catch (err) {
+    logger.info({ column, err: err.message }, 'Columna de reanudación en playlists (ya existía o ignorado)')
+  }
+}
+
 // Columna origin en dj_sessions: distingue DJs externos (harbor) de la consola
 // web (webrtc/websocket). Prisma la crea, pero el agente no depende del orden.
 try {

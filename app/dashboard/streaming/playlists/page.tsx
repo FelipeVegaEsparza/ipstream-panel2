@@ -17,6 +17,7 @@ interface Playlist {
   description: string | null
   isActive: boolean
   repeat: boolean
+  alwaysStartFromTop: boolean
   trackCount: number
   totalDuration: number | null
   entryCount: number
@@ -192,6 +193,9 @@ export default function PlaylistsPage() {
           <span>{t('streaming.playlists.trackCount', { count: p.entryCount })}</span>
                     <span>⏱️ {fmtDuration(p.totalDuration)}</span>
           {p.repeat && <span>{t('streaming.playlists.repeat')}</span>}
+          {p.alwaysStartFromTop && (
+            <span>{t('streaming.playlistDetail.startFromTopOn')}</span>
+          )}
                   </div>
                 </div>
               </div>

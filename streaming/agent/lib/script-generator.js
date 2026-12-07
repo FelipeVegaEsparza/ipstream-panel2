@@ -142,10 +142,17 @@ ${sourceName}.on_blank(synchronous=false, fun () -> ${silenceCallbackCmd(djMount
   }
 
   // Notifica al agente cada vez que el AutoDJ arranca un track (on_track).
-  // El agente guarda currentTrackStartedAt → elapsed en /now-playing.
+  // El agente guarda currentTrackStartedAt → elapsed en /now-playing y, si el
+  // request trae `track_id` (entradas anotadas del m3u), actualiza el cursor de
+  // reanudación de la playlist. Los jingles/locuciones/especiales no traen
+  // `track_id`, pero igual resetean currentTrackStartedAt.
   function trackStartCmd() {
     const url = `${agentBase}/api/streams/${safeClient}/track-started`
-    return agentCallback(url)
+    return `thread.run(fun () ->
+  let track = list.assoc(default="", "track_id", m)
+  let playlist = list.assoc(default="", "playlist_id", m)
+  ignore(http.post("${url}?track=#{track}&playlist=#{playlist}", headers=[("X-Harbor-Token", "${safeCallbackToken}")], timeout=3.0))
+, on_error=fun (_) -> ())`
   }
 
   // DJs sorted by priority (1 = highest) within each role
@@ -274,7 +281,7 @@ ${mode === 'playlist' ? `
 # derivar elapsed (tiempo transcurrido del tema) en /now-playing.
 # Se aplica sobre autodj: cuando un DJ está en vivo, autodj no emite
 # y no se resetea el timestamp.
-autodj.on_track(fun (_) -> ${trackStartCmd()}, synchronous=false)` : ''}
+autodj.on_track(fun (m) -> ${trackStartCmd()}, synchronous=false)` : ''}
 
 output.icecast(
   %mp3(bitrate=${bitrate}),

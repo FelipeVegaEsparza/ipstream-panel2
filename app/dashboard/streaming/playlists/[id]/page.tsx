@@ -69,6 +69,7 @@ interface Playlist {
   description: string | null
   isActive: boolean
   repeat: boolean
+  alwaysStartFromTop: boolean
   trackCount: number
   totalDuration: number | null
   introJingle: PlaylistAudio | null
@@ -99,6 +100,7 @@ export default function PlaylistEditorPage() {
   const [name, setName] = useState('')
   const [desc, setDesc] = useState('')
   const [repeat, setRepeat] = useState(true)
+  const [alwaysStartFromTop, setAlwaysStartFromTop] = useState(false)
   const [activating, setActivating] = useState(false)
   const [savingEdit, setSavingEdit] = useState(false)
   const [savingOrder, setSavingOrder] = useState(false)
@@ -158,6 +160,7 @@ export default function PlaylistEditorPage() {
         setName(data.name)
         setDesc(data.description || '')
         setRepeat(data.repeat)
+        setAlwaysStartFromTop(Boolean(data.alwaysStartFromTop))
       }
       if (libRes.ok) {
         const data = await libRes.json()
@@ -190,6 +193,7 @@ export default function PlaylistEditorPage() {
           name,
           description: desc || null,
           repeat,
+          alwaysStartFromTop,
         }),
       })
       if (!res.ok) throw new Error(t('streaming.playlistDetail.saveError'))
@@ -557,6 +561,11 @@ export default function PlaylistEditorPage() {
        <span>{playlist.entries.length} tracks</span>
               <span>⏱️ {fmtDuration(playlist.totalDuration)}</span>
               <span>{playlist.repeat ? t('streaming.playlistDetail.repeatOn') : t('streaming.playlistDetail.repeatOff')}</span>
+              <span>
+                {playlist.alwaysStartFromTop
+                  ? t('streaming.playlistDetail.startFromTopOn')
+                  : t('streaming.playlistDetail.startFromTopOff')}
+              </span>
             </div>
           </>
         ) : (
@@ -568,7 +577,7 @@ export default function PlaylistEditorPage() {
               className="w-full bg-background text-foreground px-3 py-2 rounded border border-border"
               rows={2}
             />
-            <div className="flex gap-4">
+            <div className="flex flex-col gap-3">
               <label className="flex items-center gap-2 text-sm text-foreground">
                 <input
                   type="checkbox"
@@ -577,6 +586,20 @@ export default function PlaylistEditorPage() {
                   className="rounded"
                 />
                 Repeat
+              </label>
+              <label className="flex items-start gap-2 text-sm text-foreground">
+                <input
+                  type="checkbox"
+                  checked={alwaysStartFromTop}
+                  onChange={(e) => setAlwaysStartFromTop(e.target.checked)}
+                  className="mt-0.5 rounded"
+                />
+                <span>
+                  {t('streaming.playlistDetail.startFromTop')}
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    {t('streaming.playlistDetail.startFromTopHint')}
+                  </span>
+                </span>
               </label>
             </div>
           </div>

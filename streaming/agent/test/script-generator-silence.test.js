@@ -75,3 +75,11 @@ test('aplica ganancia estática ReplayGain a música y jingles', () => {
   assert.match(script, /radio = limit\(fallback\(/)
   assert.match(script, /settings\.normalize_track_gain_metadata := "replaygain_track_gain"/)
 })
+
+test('reporta track_id y playlist_id en on_track para reanudar playlists', () => {
+  const script = generateLiquidsoapScript(baseArgs())
+  assert.match(script, /autodj\.on_track\(fun \(m\) ->/)
+  assert.ok(script.includes('list.assoc(default="", "track_id", m)'))
+  assert.ok(script.includes('list.assoc(default="", "playlist_id", m)'))
+  assert.ok(script.includes('track-started?track=#{track}&playlist=#{playlist}'))
+})
