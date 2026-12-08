@@ -168,7 +168,7 @@ export function LocutorIaSettings() {
     setApplyState(EMPTY_APPLY_STATE)
   }
 
-  const applyAutoDj = async () => {
+  const applyAutoDj = async (options: { allowLarge?: boolean } = {}) => {
     // Aplicar al AutoDJ implica activar el presentador: el backend también lo
     // deja activo al terminar. Si estaba apagado, lo activamos y guardamos con
     // `enabled=true` para que el estado quede consistente.
@@ -202,11 +202,20 @@ export function LocutorIaSettings() {
       const res = await fetch('/api/dashboard/streaming/ai/autodj', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ every }),
+        body: JSON.stringify({
+          every,
+          ...(options.allowLarge ? { allowLarge: true } : {}),
+        }),
         signal: AbortSignal.timeout(30_000),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data?.message || data?.error || t('streaming.locutor.autodjError'))
+      if (!res.ok) {
+        const error = new Error(
+          data?.message || data?.error || t('streaming.locutor.autodjError')
+        ) as Error & { code?: string }
+        error.code = typeof data?.error === 'string' ? data.error : undefined
+        throw error
+      }
       const job = data?.job
       if (!job?.id) throw new Error(t('streaming.locutor.autodjError'))
 
@@ -227,6 +236,7 @@ export function LocutorIaSettings() {
         stage,
         generated: Number(job.generated) || 0,
         message: job.error ?? null,
+        errorCode: null,
         failedAt: phase === 'error' ? 'job' : null,
         notice: null,
       })
@@ -240,12 +250,27 @@ export function LocutorIaSettings() {
       }
     } catch (err) {
       const message = errorMessage(err, t('streaming.locutor.autodjError'))
+      const code = (err as { code?: string } | null)?.code ?? null
+      if (code === 'large_playlist_confirmation_required') {
+        // La playlist supera el recomendado (80 intros): mostramos la
+        // confirmación en el modal para reintentar con allowLarge.
+        setApplying(false)
+        setApplyState({
+          ...EMPTY_APPLY_STATE,
+          open: true,
+          phase: 'confirm',
+          message,
+          errorCode: code,
+        })
+        return
+      }
       setError(message)
       setApplyState((prev) => ({
         ...prev,
         phase: 'error',
         failedAt: 'job',
         message,
+        errorCode: code,
       }))
       setApplying(false)
     }
@@ -387,6 +412,7 @@ export function LocutorIaSettings() {
             job.stage === 'generating' || job.stage === 'promoting' ? job.stage : 'preparing',
           generated: Number(job.generated) || 0,
           message: null,
+          errorCode: null,
           failedAt: null,
           notice: null,
         })
@@ -720,7 +746,11 @@ export function LocutorIaSettings() {
         </Link>
       </section>
 
-      <AutoDjProgressModal state={applyState} onClose={closeApplyModal} />
+      <AutoDjProgressModal
+        state={applyState}
+        onClose={closeApplyModal}
+        onConfirm={() => void applyAutoDj({ allowLarge: true })}
+      />
     </div>
   )
 }

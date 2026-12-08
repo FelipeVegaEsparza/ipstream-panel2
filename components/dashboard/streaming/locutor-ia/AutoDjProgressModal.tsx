@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react'
 import {
+  AlertTriangleIcon,
   CheckCircle2Icon,
   CircleIcon,
   Loader2Icon,
@@ -10,7 +11,7 @@ import {
 } from 'lucide-react'
 import { useDashboardI18n } from '@/components/providers/DashboardI18nProvider'
 
-export type AutoDjApplyPhase = 'saving' | 'running' | 'done' | 'error'
+export type AutoDjApplyPhase = 'confirm' | 'saving' | 'running' | 'done' | 'error'
 export type AutoDjApplyStage = 'preparing' | 'generating' | 'promoting' | 'done'
 
 export interface AutoDjApplyState {
@@ -23,6 +24,8 @@ export interface AutoDjApplyState {
   stage: AutoDjApplyStage
   generated: number
   message: string | null
+  /** Código del error del backend (p. ej. large_playlist_confirmation_required). */
+  errorCode: string | null
   /** Paso donde falló, para marcar el checklist correcto. */
   failedAt: 'save' | 'job' | null
   /** Aviso transitorio mientras se reintenta el polling (p. ej. sin red). */
@@ -39,6 +42,7 @@ export const EMPTY_APPLY_STATE: AutoDjApplyState = {
   stage: 'preparing',
   generated: 0,
   message: null,
+  errorCode: null,
   failedAt: null,
   notice: null,
 }
@@ -94,11 +98,14 @@ function stepStates(state: AutoDjApplyState): {
 export function AutoDjProgressModal({
   state,
   onClose,
+  onConfirm,
 }: {
   state: AutoDjApplyState
   onClose: () => void
+  onConfirm?: () => void
 }) {
   const { t } = useDashboardI18n()
+  const confirming = state.open && state.phase === 'confirm'
   const running = state.open && (state.phase === 'saving' || state.phase === 'running')
 
   useEffect(() => {
@@ -132,22 +139,24 @@ export function AutoDjProgressModal({
           : 0
 
   const statusLabel =
-    state.phase === 'saving'
-      ? t('streaming.locutor.progressSaving')
-      : state.phase === 'done'
-        ? t('streaming.locutor.progressDoneTitle')
-        : state.phase === 'error'
-          ? state.failedAt === 'save'
-            ? t('streaming.locutor.saveError')
-            : t('streaming.locutor.autodjError')
-          : state.stage === 'promoting'
-            ? t('streaming.locutor.progressPromoting')
-            : state.stage === 'preparing'
-              ? t('streaming.locutor.progressPreparing')
-              : t('streaming.locutor.progressIntroCount', {
-                  completed: state.completed,
-                  total: state.total,
-                })
+    state.phase === 'confirm'
+      ? t('streaming.locutor.progressConfirmTitle')
+      : state.phase === 'saving'
+        ? t('streaming.locutor.progressSaving')
+        : state.phase === 'done'
+          ? t('streaming.locutor.progressDoneTitle')
+          : state.phase === 'error'
+            ? state.failedAt === 'save'
+              ? t('streaming.locutor.saveError')
+              : t('streaming.locutor.autodjError')
+            : state.stage === 'promoting'
+              ? t('streaming.locutor.progressPromoting')
+              : state.stage === 'preparing'
+                ? t('streaming.locutor.progressPreparing')
+                : t('streaming.locutor.progressIntroCount', {
+                    completed: state.completed,
+                    total: state.total,
+                  })
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
@@ -165,6 +174,8 @@ export function AutoDjProgressModal({
               <CheckCircle2Icon className="h-5 w-5 text-[color:var(--success-500)]" />
             ) : state.phase === 'error' ? (
               <XCircleIcon className="h-5 w-5 text-red-400" />
+            ) : state.phase === 'confirm' ? (
+              <AlertTriangleIcon className="h-5 w-5 text-amber-400" />
             ) : (
               <SparklesIcon className="h-5 w-5 text-brand" />
             )}
@@ -183,20 +194,28 @@ export function AutoDjProgressModal({
 
         <p className="mt-4 text-sm font-medium text-foreground">{statusLabel}</p>
 
-        <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-secondary">
-          <div
-            className={`h-full rounded-full bg-brand transition-all duration-500 ${
-              state.phase === 'saving' ? 'w-1/3 animate-pulse' : ''
-            }`}
-            style={state.phase === 'saving' ? undefined : { width: `${percent}%` }}
-          />
-        </div>
+        {confirming ? (
+          <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
+            {state.message || t('streaming.locutor.confirmLargeHint')}
+          </p>
+        ) : (
+          <>
+            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-secondary">
+              <div
+                className={`h-full rounded-full bg-brand transition-all duration-500 ${
+                  state.phase === 'saving' ? 'w-1/3 animate-pulse' : ''
+                }`}
+                style={state.phase === 'saving' ? undefined : { width: `${percent}%` }}
+              />
+            </div>
 
-        <ul className="mt-4 space-y-2">
-          <StepRow label={t('streaming.locutor.progressStepSave')} state={steps.save} />
-          <StepRow label={t('streaming.locutor.progressStepGenerate')} state={steps.generate} />
-          <StepRow label={t('streaming.locutor.progressStepApply')} state={steps.apply} />
-        </ul>
+            <ul className="mt-4 space-y-2">
+              <StepRow label={t('streaming.locutor.progressStepSave')} state={steps.save} />
+              <StepRow label={t('streaming.locutor.progressStepGenerate')} state={steps.generate} />
+              <StepRow label={t('streaming.locutor.progressStepApply')} state={steps.apply} />
+            </ul>
+          </>
+        )}
 
         {running && (
           <div className="mt-4 rounded-lg border border-brand/30 bg-brand/5 px-3 py-2">
@@ -226,15 +245,34 @@ export function AutoDjProgressModal({
           </p>
         )}
 
-        <div className="mt-5 flex justify-end">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={running}
-            className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {running ? t('streaming.locutor.preparing') : t('streaming.locutor.progressClose')}
-          </button>
+        <div className="mt-5 flex justify-end gap-2">
+          {confirming && onConfirm ? (
+            <>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:border-brand hover:text-brand"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={onConfirm}
+                className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+              >
+                {t('streaming.locutor.confirmLarge')}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={running}
+              className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {running ? t('streaming.locutor.preparing') : t('streaming.locutor.progressClose')}
+            </button>
+          )}
         </div>
       </div>
     </div>
