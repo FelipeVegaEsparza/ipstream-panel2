@@ -50,19 +50,36 @@ export function generateLiquidsoapScript({
   )`
 
   const playlistMode = shuffle ? 'randomize' : 'normal'
-  const loopStr = repeat ? 'true' : 'false'
 
   let sourceBlock
   if (mode !== 'playlist') {
     sourceBlock = 'blank()'
   } else {
-    const musicSource = level(`playlist(
+    // Dos fuentes sobre el mismo m3u (con y sin loop) y un `switch` que elige
+    // según `music_repeat`. El agente cambia ese ref por telnet al activar una
+    // playlist, así el `repeat` se aplica sin reiniciar Liquidsoap (un reinicio
+    // cortaría el tema en curso).
+    const musicLoopSource = level(`playlist(
     id="${safeMount}-music",
     "${m3u}",
     mode="${playlistMode}",
     reload_mode="watch",
-    loop=${loopStr}
+    loop=true
   )`)
+    const musicOnceSource = level(`playlist(
+    id="${safeMount}-music-once",
+    "${m3u}",
+    mode="${playlistMode}",
+    reload_mode="watch",
+    loop=false
+  )`)
+    const musicSource = `switch(
+    track_sensitive=true,
+    [
+      ({music_repeat()}, ${musicLoopSource}),
+      ({not music_repeat()}, ${musicOnceSource})
+    ]
+  )`
     // La fuente IA se intercala cada N temas de música. Los jingles van en
     // una capa exterior separada, así no alteran el contador del presentador.
     let baseSource = musicSource
@@ -241,6 +258,25 @@ ${wrapWithSilenceDetector(slotName, djMount, slotName)}`)
   const newsQueueDefinition = mode === 'playlist' && hasNews
     ? 'news_queue = request.queue(id="news-queue")\n'
     : ''
+  // `music_repeat` controla cuál de las dos fuentes de música suena. Arranca
+  // con el `repeat` de la playlist activa y el agente lo cambia por telnet.
+  const repeatRefDefinition = mode === 'playlist'
+    ? `music_repeat = ref(${repeat ? 'true' : 'false'})\n`
+    : ''
+  // Comando telnet para aplicar el repeat sin reiniciar el proceso.
+  const repeatCommand = mode === 'playlist' ? `
+# Permite activar/desactivar el repeat de la playlist activa sin reiniciar
+# Liquidsoap (reiniciar cortaría el tema en curso). El agente lo invoca al
+# cambiar de franja o al activar otra playlist.
+server.register(
+  namespace="${safeClient}-music",
+  description="Activa (true) o desactiva (false) el repeat de la música",
+  "repeat",
+  fun (s) -> begin
+    music_repeat := (s == "true")
+    "OK"
+  end
+)` : ''
 
   return `# =====================================================
 # Auto-generated for client ${safeClient} (mount: ${safeMount})
@@ -272,7 +308,7 @@ settings.harbor.bind_addrs := ["0.0.0.0"]
 # (por defecto busca liq_normalize_track_gain, que no escribimos).
 settings.normalize_track_gain_metadata := "replaygain_track_gain"
 
-${newsQueueDefinition}transitions = request.queue(id="transitions")
+${repeatRefDefinition}${newsQueueDefinition}transitions = request.queue(id="transitions")
 announcements = request.queue(id="announcements")
 autodj = fallback(track_sensitive=true, [transitions, announcements, ${sourceBlock}])
 ${harborInputs}
@@ -284,7 +320,7 @@ ${mode === 'playlist' ? `
 # Se aplica sobre autodj: cuando un DJ está en vivo, autodj no emite
 # y no se resetea el timestamp.
 autodj.on_track(fun (m) -> ${trackStartCmd()}, synchronous=false)` : ''}
-
+${repeatCommand}
 output.icecast(
   %mp3(bitrate=${bitrate}),
   host="${config.ice.host}",

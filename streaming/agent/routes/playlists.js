@@ -4,7 +4,7 @@
 
 import { pool } from '../lib/db.js'
 import { logger } from '../lib/logger.js'
-import { regenerateM3u, applyScriptIfNeeded, queuePlaylistTransitions, markResumePending } from '../lib/liquidsoap.js'
+import { regenerateM3u, applyScriptIfNeeded, queuePlaylistTransitions, markResumePending, setPlaylistRepeat } from '../lib/liquidsoap.js'
 import { deleteJingleFile } from '../lib/files.js'
 import crypto from 'crypto'
 
@@ -195,17 +195,19 @@ export default async function playlistRoutes(app) {
       return reply.code(404).send({ error: 'not_found' })
     }
 
-    // Si la playlist está activa, regenerar m3u y script. El script solo se
-    // reescribe/reinicia si cambió (por ejemplo, al cambiar `repeat`).
-    try {
-      const [isActiveRows] = await pool.query(
-        `SELECT isActive FROM playlists WHERE id = ?`, [id]
-      )
-      if (isActiveRows[0]?.isActive) {
-        await applyScriptIfNeeded(clientId)
+    // Si la playlist está activa, aplicar el repeat en caliente. Reiniciar el
+    // stream cortaría el tema en curso, así que el cambio se hace por telnet.
+    if (typeof repeat === 'boolean') {
+      try {
+        const [isActiveRows] = await pool.query(
+          `SELECT isActive FROM playlists WHERE id = ?`, [id]
+        )
+        if (isActiveRows[0]?.isActive) {
+          await setPlaylistRepeat(clientId, repeat)
+        }
+      } catch (err) {
+        logger.warn({ err, clientId, playlistId: id }, 'No se pudo aplicar el repeat al stream')
       }
-    } catch (err) {
-      logger.warn({ err, clientId, playlistId: id }, 'No se pudo aplicar el cambio al stream')
     }
     return { ok: true }
   })
@@ -271,7 +273,7 @@ export default async function playlistRoutes(app) {
       await conn.beginTransaction()
 
       const [plRows] = await conn.query(
-        `SELECT id, isActive, introJingleId FROM playlists WHERE id = ? AND clientId = ? FOR UPDATE`, [id, clientId]
+        `SELECT id, isActive, introJingleId, \`repeat\` FROM playlists WHERE id = ? AND clientId = ? FOR UPDATE`, [id, clientId]
       )
       if (plRows.length === 0) {
         await conn.rollback()
@@ -286,6 +288,7 @@ export default async function playlistRoutes(app) {
         previousOutroId: previousRows[0]?.outroJingleId || null,
         nextId: id,
         nextIntroId: plRows[0].introJingleId || null,
+        nextRepeat: plRows[0].repeat == null ? true : Boolean(plRows[0].repeat),
       }
 
       // Desactivar todas las del cliente
@@ -301,14 +304,26 @@ export default async function playlistRoutes(app) {
       conn.release()
     }
 
-    // Regenerar m3u y aplicar el script (repeat, jingles) al stream si cambió.
+    // Regenerar m3u y aplicar el repeat. Si ya había una playlist activa no se
+    // reinicia Liquidsoap (cortaría el tema en curso): el m3u se recarga en
+    // caliente y el repeat se aplica por telnet. Sin playlist previa no hay
+    // música sonando, así que es seguro reescribir el script y reiniciar.
     // Si la playlist ya había sonado, retoma por el tema siguiente.
     await markResumePending(clientId)
-    try {
-      await applyScriptIfNeeded(clientId)
-    } catch (err) {
-      logger.warn({ err, clientId }, 'No se pudo aplicar el script (no es crítico)')
-      await regenerateM3u(clientId).catch(() => undefined)
+    if (!activationTransition?.previousId) {
+      try {
+        await applyScriptIfNeeded(clientId)
+      } catch (err) {
+        logger.warn({ err, clientId }, 'No se pudo aplicar el script (no es crítico)')
+        await regenerateM3u(clientId).catch(() => undefined)
+      }
+    } else {
+      try {
+        await regenerateM3u(clientId)
+      } catch (err) {
+        logger.warn({ err, clientId }, 'No se pudo regenerar el m3u al activar la playlist')
+      }
+      await setPlaylistRepeat(clientId, activationTransition.nextRepeat)
     }
 
     // Intro/cierre: si se cambia de playlist, encolar cierre de la anterior

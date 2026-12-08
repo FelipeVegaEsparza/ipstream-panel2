@@ -628,6 +628,50 @@ export async function regenerateAiIntrosM3u(clientId) {
 }
 
 /**
+ * Aplica el `repeat` de la playlist activa sin reiniciar Liquidsoap. El script
+ * generado define `music_repeat` y expone el comando `<clientId>-music.repeat`,
+ * que alterna entre la fuente en loop y la de una sola pasada. Reiniciar el
+ * proceso cortaría el tema en curso, así que el cambio se hace en caliente.
+ *
+ * Devuelve `{ applied: false }` cuando el stream está detenido o el nodo aún
+ * tiene un script viejo sin el comando; en ese caso se aplicará en el próximo
+ * arranque/reinicio del stream.
+ */
+export async function setPlaylistRepeat(clientId, repeat) {
+  const [rsRows] = await pool.query(
+    'SELECT liquidsoapRunning, liquidsoapTelnetPort FROM radio_streams WHERE clientId = ? LIMIT 1',
+    [clientId]
+  )
+  const rs = rsRows[0]
+  if (!rs?.liquidsoapRunning || !rs?.liquidsoapTelnetPort) {
+    return { applied: false, reason: 'stream_stopped' }
+  }
+
+  const command = `${clientId}-music.repeat ${repeat ? 'true' : 'false'}`
+  let response
+  try {
+    response = await telnetCommand(rs.liquidsoapTelnetPort, command)
+  } catch (err) {
+    logger.warn(
+      { clientId, err: err.message },
+      'No se pudo aplicar repeat por telnet; se aplicará en el próximo reinicio'
+    )
+    return { applied: false, reason: 'telnet_error' }
+  }
+
+  if (/unknown command/i.test(response) || /^ERROR/i.test(response)) {
+    logger.warn(
+      { clientId, response },
+      'El script del nodo no expone el comando repeat; se aplicará al actualizar/reiniciar'
+    )
+    return { applied: false, reason: 'command_unavailable' }
+  }
+
+  logger.info({ clientId, repeat: Boolean(repeat) }, 'Repeat de la playlist aplicado en caliente')
+  return { applied: true, repeat: Boolean(repeat) }
+}
+
+/**
  * Encola audios de transición (cierre de la playlist anterior + intro de la
  * nueva) en la cola `transitions` de Liquidsoap. Los items se reproducen una
  * sola vez, antes de la música de la playlist activa.

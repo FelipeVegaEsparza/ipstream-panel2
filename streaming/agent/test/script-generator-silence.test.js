@@ -69,11 +69,28 @@ test('aplica ganancia estática ReplayGain a música y jingles', () => {
     jinglesM3uPath: '/tmp/jingles.m3u',
   }))
   const normalizers = script.match(/normalize_track_gain\(/g) || []
-  assert.equal(normalizers.length, 2, `esperaba 2 normalize_track_gain (música y jingles), hay ${normalizers.length}`)
+  assert.equal(normalizers.length, 3, `esperaba 3 normalize_track_gain (música loop, música sin loop y jingles), hay ${normalizers.length}`)
   assert.doesNotMatch(script, /lufs=true/)
   assert.match(script, /announcements = request\.queue\(id="announcements"\)/)
   assert.match(script, /radio = limit\(fallback\(/)
   assert.match(script, /settings\.normalize_track_gain_metadata := "replaygain_track_gain"/)
+})
+
+test('aplica el repeat en caliente sin reiniciar Liquidsoap', () => {
+  const withRepeat = generateLiquidsoapScript(baseArgs({ repeat: true }))
+  const withoutRepeat = generateLiquidsoapScript(baseArgs({ repeat: false }))
+
+  assert.match(withRepeat, /music_repeat = ref\(true\)/)
+  assert.match(withoutRepeat, /music_repeat = ref\(false\)/)
+
+  // Dos fuentes sobre el mismo m3u: una en loop y otra de una sola pasada.
+  assert.match(withRepeat, /id="radio_test-music"[\s\S]*?loop=true/)
+  assert.match(withRepeat, /id="radio_test-music-once"[\s\S]*?loop=false/)
+  assert.match(withRepeat, /switch\(\s*track_sensitive=true,[\s\S]*?\(\{music_repeat\(\)\}[\s\S]*?\(\{not music_repeat\(\)\}/)
+
+  // El agente alterna las fuentes por telnet en vez de reiniciar el proceso.
+  assert.match(withRepeat, /server\.register\(\s*namespace="client-1-music"/)
+  assert.match(withRepeat, /"repeat",\s*fun \(s\) -> begin\s*music_repeat := \(s == "true"\)/)
 })
 
 test('reporta track_id y playlist_id en on_track para reanudar playlists', () => {

@@ -29,6 +29,8 @@ En el detalle de la playlist (`/dashboard/streaming/playlists/[id]`), cada bloqu
   **fin del tema actual → cierre de la playlist anterior → intro de la nueva → música de la nueva**.
 - La transición se aplica en el **siguiente límite de tema**; no corta la canción en curso.
 - La implementación usa una cola `transitions` de Liquidsoap, antes de `announcements` y de la música. Si un script antiguo no tiene `transitions`, se intenta `announcements` como compatibilidad.
+- Cambiar de playlist **no reinicia Liquidsoap**: reiniciar cortaría el tema en curso. El `m3u` se recarga en caliente (el tema actual termina normalmente) y el `repeat` de la playlist entrante se aplica en caliente por telnet (`<clientId>-music.repeat true|false`). El script mantiene dos fuentes sobre el mismo `m3u` (con y sin loop) y un `switch` elige según `music_repeat`; antes, el cambio de `repeat` obligaba a reiniciar el proceso y cortaba la canción.
+- Si un nodo aún tiene un script viejo sin ese comando, el agente no reinicia: registra el aviso y el `repeat` se aplica en el próximo arranque/reinicio. Tras deployar un cambio del agente hay que pulsar **“Actualizar nodo”**.
 
 ## Operación
 

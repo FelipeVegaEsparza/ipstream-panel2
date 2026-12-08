@@ -4,7 +4,7 @@
 
 import { pool } from '../lib/db.js'
 import { logger } from '../lib/logger.js'
-import { regenerateM3u, applyScriptIfNeeded, queuePlaylistTransitions, markResumePending } from '../lib/liquidsoap.js'
+import { regenerateM3u, applyScriptIfNeeded, queuePlaylistTransitions, markResumePending, setPlaylistRepeat } from '../lib/liquidsoap.js'
 import { isTimeInSlotDays, getNextSlots, slotDays } from '../lib/time.js'
 import { resolveSelfServerId } from '../lib/self-server.js'
 import crypto from 'crypto'
@@ -266,7 +266,7 @@ async function applyScheduleForClient(clientId) {
   // Obtener la franja activa para este momento
   const [schedules] = await pool.query(
     `SELECT ps.playlistId, ps.startTime, ps.endTime, ps.dayOfWeek, ps.daysOfWeek,
-            p.introJingleId AS scheduledIntroId
+            p.introJingleId AS scheduledIntroId, p.\`repeat\` AS scheduledRepeat
      FROM playlist_schedules ps
      JOIN playlists p ON p.id = ps.playlistId
      WHERE ps.clientId = ? AND ps.isActive = 1`,
@@ -275,10 +275,12 @@ async function applyScheduleForClient(clientId) {
 
   let scheduledPlaylistId = null
   let scheduledIntroId = null
+  let scheduledRepeat = true
   for (const slot of schedules) {
     if (isTimeInSlotDays(now, slotDays(slot), slot.startTime, slot.endTime, timeZone)) {
       scheduledPlaylistId = slot.playlistId
       scheduledIntroId = slot.scheduledIntroId || null
+      scheduledRepeat = slot.scheduledRepeat == null ? true : Boolean(slot.scheduledRepeat)
       break
     }
   }
@@ -335,7 +337,7 @@ async function applyScheduleForClient(clientId) {
     }
 
     const [fallbackRows] = await pool.query(
-      'SELECT id FROM playlists WHERE id = ? AND clientId = ? LIMIT 1',
+      'SELECT id, introJingleId, `repeat` FROM playlists WHERE id = ? AND clientId = ? LIMIT 1',
       [fallbackId, clientId]
     )
 
@@ -354,11 +356,8 @@ async function applyScheduleForClient(clientId) {
       to: fallbackId,
     }, 'Fin de franja: se restaura la playlist de respaldo')
 
-    const [fallbackAudioRows] = await pool.query(
-      'SELECT introJingleId FROM playlists WHERE id = ? AND clientId = ? LIMIT 1',
-      [fallbackId, clientId]
-    )
-    const fallbackIntroId = fallbackAudioRows[0]?.introJingleId || null
+    const fallbackIntroId = fallbackRows[0]?.introJingleId || null
+    const fallbackRepeat = fallbackRows[0]?.repeat == null ? true : Boolean(fallbackRows[0].repeat)
 
     await pool.query('UPDATE playlists SET isActive = 0 WHERE clientId = ? AND isActive = 1', [clientId])
     await pool.query('UPDATE playlists SET isActive = 1 WHERE id = ?', [fallbackId])
@@ -368,12 +367,15 @@ async function applyScheduleForClient(clientId) {
     )
     // Retomar la playlist de respaldo por donde quedó (tema siguiente).
     await markResumePending(clientId)
+    // Sin reiniciar Liquidsoap: eso cortaría el tema en curso. El m3u se
+    // recarga en caliente y el repeat se aplica por telnet; la cola de
+    // transiciones reproduce el cierre y la intro en el próximo límite de tema.
     try {
-      await applyScriptIfNeeded(clientId)
+      await regenerateM3u(clientId)
     } catch (err) {
-      logger.warn({ err, clientId }, 'No se pudo aplicar el script al restaurar la playlist')
-      await regenerateM3u(clientId).catch(() => undefined)
+      logger.warn({ err, clientId }, 'No se pudo regenerar el m3u al restaurar la playlist')
     }
+    await setPlaylistRepeat(clientId, fallbackRepeat)
     await queuePlaylistTransitions(clientId, [currentOutroId, fallbackIntroId])
     await pool.query(
       `INSERT INTO streaming_audit_logs (id, clientId, action, payload, createdAt)
@@ -411,13 +413,25 @@ async function applyScheduleForClient(clientId) {
   // había sonado antes; si es su primera vez, arranca desde el inicio.
   await markResumePending(clientId)
 
-  // Regenerar el m3u y aplicar el script si cambió (repeat, jingles). El
-  // script solo se reescribe/reinicia si sus opciones dependen de la playlist.
-  try {
-    await applyScriptIfNeeded(clientId)
-  } catch (err) {
-    logger.warn({ err, clientId }, 'No se pudo aplicar el script al cambiar de franja')
-    await regenerateM3u(clientId).catch(() => undefined)
+  // Sin playlist previa no hay música sonando (el script está en modo single),
+  // así que es seguro reescribirlo y reiniciar. Con una playlist activa NO se
+  // reinicia: eso cortaría el tema en curso. El m3u se recarga en caliente y
+  // el repeat se aplica por telnet; el cierre/intro salen en el próximo límite
+  // de tema por la cola `transitions`.
+  if (!currentActiveId) {
+    try {
+      await applyScriptIfNeeded(clientId)
+    } catch (err) {
+      logger.warn({ err, clientId }, 'No se pudo aplicar el script al cambiar de franja')
+      await regenerateM3u(clientId).catch(() => undefined)
+    }
+  } else {
+    try {
+      await regenerateM3u(clientId)
+    } catch (err) {
+      logger.warn({ err, clientId }, 'No se pudo regenerar el m3u al cambiar de franja')
+    }
+    await setPlaylistRepeat(clientId, scheduledRepeat)
   }
   await queuePlaylistTransitions(clientId, [currentOutroId, scheduledIntroId])
 
