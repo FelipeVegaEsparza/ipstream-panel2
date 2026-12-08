@@ -125,7 +125,8 @@ export function LocutorIaSettings() {
 
   useEffect(() => { void load() }, [])
 
-  const save = async (options: { silent?: boolean } = {}): Promise<boolean> => {
+  const save = async (options: { silent?: boolean; enabled?: boolean } = {}): Promise<boolean> => {
+    const enabledValue = options.enabled ?? enabled
     setSaving(true)
     setError(null)
     try {
@@ -135,7 +136,7 @@ export function LocutorIaSettings() {
         headers: { 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(20_000),
         body: JSON.stringify({
-          enabled,
+          enabled: enabledValue,
           every,
           phrases: clean.length ? clean : DEFAULT_PRESENTER_PHRASES,
           voiceId,
@@ -148,6 +149,7 @@ export function LocutorIaSettings() {
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.message || data?.error || t('streaming.locutor.saveError'))
       setConfig(data)
+      setEnabled(Boolean(data.enabled))
       setPhrases(Array.isArray(data.phrases) && data.phrases.length ? data.phrases : clean)
       if (!options.silent) {
         showToast({ type: 'success', title: t('streaming.locutor.saveSuccess') })
@@ -167,18 +169,23 @@ export function LocutorIaSettings() {
   }
 
   const applyAutoDj = async () => {
-    if (!enabled) {
-      setError(t('streaming.locutor.enableBeforeApply'))
-      return
-    }
+    // Aplicar al AutoDJ implica activar el presentador: el backend también lo
+    // deja activo al terminar. Si estaba apagado, lo activamos y guardamos con
+    // `enabled=true` para que el estado quede consistente.
+    const enableNow = !enabled
+    if (enableNow) setEnabled(true)
     setApplying(true)
     setError(null)
     setApplyMessage(null)
     applyStartedRef.current = true
     setApplyState({ ...EMPTY_APPLY_STATE, open: true, phase: 'saving' })
 
-    const saved = await save({ silent: true })
+    const saved = await save({
+      silent: true,
+      ...(enableNow ? { enabled: true } : {}),
+    })
     if (!saved) {
+      if (enableNow) setEnabled(false)
       setApplyState((prev) => ({
         ...prev,
         phase: 'error',
@@ -682,13 +689,20 @@ export function LocutorIaSettings() {
           <button
             type="button"
             onClick={() => void applyAutoDj()}
-            disabled={applying || saving || !enabled}
+            disabled={applying || saving}
             className="flex items-center gap-2 rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
           >
             <PlayIcon className="h-4 w-4" />
-            {applying ? t('streaming.locutor.preparing') : t('streaming.locutor.saveApply')}
+            {applying
+              ? t('streaming.locutor.preparing')
+              : enabled
+                ? t('streaming.locutor.saveApply')
+                : t('streaming.locutor.enableAndApply')}
           </button>
         </div>
+        {!enabled && (
+          <p className="text-[11px] text-brand">{t('streaming.locutor.enableOnApply')}</p>
+        )}
         <p className="text-[11px] text-muted-foreground">
           {t('streaming.locutor.autodjNote')}
         </p>
