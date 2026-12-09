@@ -229,7 +229,7 @@ export interface UseLiveConsoleResult {
   setMasterDb: (db: number) => void
   monitorEnabled: boolean
   setMonitor: (enabled: boolean) => void
-  enableMic: () => Promise<boolean>
+  enableMic: () => Promise<MicSnapshot['permission']>
   disableMic: () => void
   setMicGain: (db: number) => void
   setTalkover: (enabled: boolean) => void
@@ -1383,9 +1383,11 @@ export function useLiveConsole(
     engineRef.current?.setMonitor(enabled)
   }, [])
 
-  const enableMic = useCallback(async () => {
-    const ok = await engineRef.current?.enableMic()
-    return Boolean(ok)
+  const enableMic = useCallback(async (): Promise<MicSnapshot['permission']> => {
+    const engine = engineRef.current
+    if (!engine) return 'unavailable'
+    const ok = await engine.enableMic()
+    return ok ? 'granted' : engine.getMicPermission()
   }, [])
 
   const disableMic = useCallback(() => {

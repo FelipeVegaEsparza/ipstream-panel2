@@ -309,7 +309,8 @@ export class LiveAudioEngine {
           echoCancellation: false,
           noiseSuppression: false,
           autoGainControl: false,
-          channelCount: 2,
+          // `ideal` evita OverconstrainedError en micrófonos mono.
+          channelCount: { ideal: 2 },
         },
       })
       this.micPermission = 'granted'
@@ -348,10 +349,15 @@ export class LiveAudioEngine {
       this.micEnabled = true
       this.startTalkover()
       return true
-    } catch {
+    } catch (err) {
       this.micPermission = 'denied'
+      console.warn('[live-console] No se pudo acceder al micrófono', err)
       return false
     }
+  }
+
+  getMicPermission(): MicSnapshot['permission'] {
+    return this.micPermission
   }
 
   disableMic(): void {

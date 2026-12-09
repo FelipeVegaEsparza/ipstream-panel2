@@ -12,6 +12,7 @@ import { formatTime } from '@/lib/live-console/audio-math'
 import type { LocalTrack, MicSnapshot } from '@/lib/live-console/types'
 import { VuMeter } from './VuMeter'
 import { useDashboardI18n } from '@/components/providers/DashboardI18nProvider'
+import { showToast } from '@/components/ui/toast'
 
 interface Props {
   current: LocalTrack | null
@@ -25,7 +26,7 @@ interface Props {
   onNext: () => Promise<void>
   onSeek: (seconds: number) => void
   mic: MicSnapshot
-  onEnableMic: () => Promise<boolean>
+  onEnableMic: () => Promise<MicSnapshot['permission']>
   onDisableMic: () => void
   onMicGain: (db: number) => void
   monitorEnabled: boolean
@@ -126,9 +127,21 @@ export function PlayerBar({
         <div className="flex flex-wrap items-center gap-2 lg:justify-end">
           <button
             type="button"
-            onClick={() => {
-              if (mic.enabled) onDisableMic()
-              else void onEnableMic()
+            onClick={async () => {
+              if (mic.enabled) {
+                onDisableMic()
+                return
+              }
+              const permission = await onEnableMic()
+              if (permission === 'granted') return
+              showToast({
+                type: 'error',
+                title: t('live.player.micErrorTitle'),
+                description:
+                  permission === 'unavailable'
+                    ? t('live.player.micUnavailable')
+                    : t('live.player.micDenied'),
+              })
             }}
             className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
               mic.enabled ? 'bg-red-500/15 text-red-300' : 'bg-secondary text-foreground hover:text-brand'
@@ -165,6 +178,13 @@ export function PlayerBar({
           </button>
         </div>
       </div>
+      {!mic.enabled && (mic.permission === 'denied' || mic.permission === 'unavailable') && (
+        <p className="mt-2 text-[10px] text-red-300">
+          {mic.permission === 'unavailable'
+            ? t('live.player.micUnavailable')
+            : t('live.player.micDenied')}
+        </p>
+      )}
     </section>
   )
 }

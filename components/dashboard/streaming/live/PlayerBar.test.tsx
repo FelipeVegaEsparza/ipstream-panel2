@@ -1,8 +1,10 @@
 import { DashboardI18nProvider } from '@/components/providers/DashboardI18nProvider'
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
+vi.mock('@/components/ui/toast', () => ({ showToast: vi.fn() }))
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { showToast } from '@/components/ui/toast'
 import { PlayerBar } from './PlayerBar'
 import type { LocalTrack, MicSnapshot } from '@/lib/live-console/types'
 
@@ -30,7 +32,7 @@ function renderBar(overrides: { playing?: boolean } = {}) {
     onPrevious: vi.fn().mockResolvedValue(undefined),
     onNext: vi.fn().mockResolvedValue(undefined),
     onSeek: vi.fn(),
-    onEnableMic: vi.fn().mockResolvedValue(true),
+    onEnableMic: vi.fn().mockResolvedValue('granted'),
     onDisableMic: vi.fn(),
     onMicGain: vi.fn(),
     onMonitor: vi.fn(),
@@ -82,5 +84,15 @@ describe('PlayerBar', () => {
     fireEvent.click(screen.getByText('Monitor OFF'))
     expect(handlers.onEnableMic).toHaveBeenCalledOnce()
     expect(handlers.onMonitor).toHaveBeenCalledWith(true)
+  })
+
+  it('avisa cuando el navegador bloquea el micrófono', async () => {
+    const handlers = renderBar()
+    handlers.onEnableMic.mockResolvedValueOnce('denied')
+    fireEvent.click(screen.getByText('Mic OFF'))
+    await waitFor(() => expect(showToast).toHaveBeenCalled())
+    expect(showToast).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'error' })
+    )
   })
 })
