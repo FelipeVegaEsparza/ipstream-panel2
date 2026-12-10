@@ -12,7 +12,7 @@ import { listAiIntroFiles, clientAiIntrosDir, specialAudioExists, specialAudioPa
 import { aiLayersEnabled, buildAiLayerLines } from './m3u-layers.js'
 import { buildSpecialBlock, insertionPositions, isSpecialInWindow, todayInTimezone } from './special-schedule.js'
 import { rotateAfterTrack, annotatedTrackUri } from './playlist-order.js'
-import { telnetCommand, isAnyHarborSourceConnected } from './liquidsoap-telnet.js'
+import { telnetCommand, isAnyHarborSourceConnected, reloadMusicSource, reloadMusicSources } from './liquidsoap-telnet.js'
 
 const execp = promisify(exec)
 
@@ -430,6 +430,7 @@ export async function regenerateM3u(clientId) {
   if (activeRows.length === 0) {
     await writeFile(m3uPath, '', { mode: 0o644 })
     logger.info({ clientId, m3uPath }, 'm3u vaciado (no hay playlist activa)')
+    await reloadPlaylistSources(clientId).catch(() => undefined)
     return { active: false, trackCount: 0 }
   }
 
@@ -603,6 +604,10 @@ export async function regenerateM3u(clientId) {
     },
     'm3u regenerado'
   )
+  // `reload_mode="watch"` solo actualiza la fuente activa. Forzamos la
+  // recarga de ambas para que la fuente inactiva (la que se activará al
+  // cambiar `repeat`) no siga con la cola de la playlist anterior.
+  await reloadPlaylistSources(clientId).catch(() => undefined)
   return {
     active: true,
     trackCount: orderedEntries.length,
@@ -610,6 +615,40 @@ export async function regenerateM3u(clientId) {
     specialsApplied,
     specialsSkipped,
   }
+}
+
+/**
+ * Relee el `.m3u` en las dos fuentes de música de Liquidsoap.
+ *
+ * Se llama después de regenerar el m3u. Si el stream está detenido no hace
+ * nada (el próximo arranque carga el archivo desde cero).
+ */
+export async function reloadPlaylistSources(clientId) {
+  const [rsRows] = await pool.query(
+    'SELECT liquidsoapRunning, liquidsoapTelnetPort FROM radio_streams WHERE clientId = ? LIMIT 1',
+    [clientId]
+  )
+  const rs = rsRows[0]
+  if (!rs?.liquidsoapRunning || !rs?.liquidsoapTelnetPort) {
+    return { applied: false, reason: 'stream_stopped', sources: [] }
+  }
+
+  const sources = await reloadMusicSources(rs.liquidsoapTelnetPort, clientId)
+  for (const entry of sources) {
+    if (!entry.applied) {
+      logger.warn(
+        { clientId, source: entry.source, err: entry.error },
+        'No se pudo recargar la fuente de playlist en caliente'
+      )
+    }
+  }
+  if (sources.some((entry) => entry.applied)) {
+    logger.info(
+      { clientId, sources: sources.map((entry) => entry.source) },
+      'Fuentes de playlist recargadas'
+    )
+  }
+  return { applied: sources.some((entry) => entry.applied), sources }
 }
 
 export async function regenerateAiIntrosM3u(clientId) {
@@ -665,6 +704,17 @@ export async function setPlaylistRepeat(clientId, repeat) {
       'El script del nodo no expone el comando repeat; se aplicará al actualizar/reiniciar'
     )
     return { applied: false, reason: 'command_unavailable' }
+  }
+
+  // La fuente que queda activa tras el switch debe releer el m3u actual. La
+  // inactiva puede conservar la cola de la playlist anterior (ver
+  // reloadMusicSources), así que la recargamos antes del próximo límite de tema.
+  const reloaded = await reloadMusicSource(rs.liquidsoapTelnetPort, clientId, Boolean(repeat))
+  if (!reloaded.applied) {
+    logger.warn(
+      { clientId, source: reloaded.source, err: reloaded.error },
+      'No se pudo recargar la fuente de música al cambiar repeat'
+    )
   }
 
   logger.info({ clientId, repeat: Boolean(repeat) }, 'Repeat de la playlist aplicado en caliente')

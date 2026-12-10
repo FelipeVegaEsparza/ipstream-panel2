@@ -78,6 +78,49 @@ export async function telnetCommand(port, command) {
 }
 
 /**
+ * Relee el `.m3u` en una de las fuentes de música que genera el script:
+ * `<clientId>-music` (loop) si `repeat` es true, o `<clientId>-music-once`
+ * (una pasada) si es false.
+ *
+ * No lanza si la fuente no existe (scripts viejos): devuelve el resultado
+ * para que el llamador decida qué loguear.
+ */
+export async function reloadMusicSource(port, clientId, repeat, { telnet = telnetCommand } = {}) {
+  const source = `${clientId}-${repeat ? 'music' : 'music-once'}`
+  try {
+    const response = String((await telnet(port, `${source}.reload`)) ?? '')
+    const rejectedByLiquidsoap = /unknown command/i.test(response) || /^ERROR/i.test(response)
+    return {
+      source,
+      applied: !rejectedByLiquidsoap,
+      error: rejectedByLiquidsoap ? response.trim() : null,
+    }
+  } catch (err) {
+    return {
+      source,
+      applied: false,
+      error: String(err?.message || err),
+    }
+  }
+}
+
+/**
+ * Relee el `.m3u` en las dos fuentes de música.
+ *
+ * `reload_mode="watch"` del script solo recarga la fuente que está activa.
+ * La inactiva conserva la cola que cargó la última vez que sonó, así que al
+ * alternar `repeat` (por ejemplo al entrar a una franja de la parrilla) podía
+ * empezar a reproducir la playlist anterior. Releer ambas deja las dos colas
+ * alineadas con el archivo recién escrito.
+ */
+export async function reloadMusicSources(port, clientId, deps = {}) {
+  return Promise.all([
+    reloadMusicSource(port, clientId, true, deps),
+    reloadMusicSource(port, clientId, false, deps),
+  ])
+}
+
+/**
  * Verifica si una variable de source está activa (ready).
  * NOTA: en Liquidsoap 2.4.x el método source.is_ready() NO está expuesto
  * por telnet. Este helper queda para versiones antiguas / compatibilidad;

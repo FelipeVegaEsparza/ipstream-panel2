@@ -35,6 +35,7 @@ Cuando una playlist se pausa (una franja programada, un reinicio del stream o de
 
 ## Operación
 
+- Al regenerar el `.m3u`, el agente recarga explícitamente las dos fuentes de música (`-music` y `-music-once`). `reload_mode="watch"` solo actualiza la fuente activa; sin esto la inactiva conservaría la cola de la playlist anterior al cambiar `repeat` y la franja sonaría con la música equivocada hasta reiniciar el stream.
 - El cron del agente revisa todas las radios cada **30 segundos**.
 - La UI está en `/dashboard/streaming/schedule`; el modal permite seleccionar varios días con checkboxes.
 - Cambios en `streaming/agent/*` requieren pulsar **“Actualizar nodo”** en cada nodo remoto después del deploy.
