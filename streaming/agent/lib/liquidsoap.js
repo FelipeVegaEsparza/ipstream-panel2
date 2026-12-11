@@ -1,6 +1,6 @@
 import { exec } from 'child_process'
 import { promisify } from 'util'
-import { writeFile, unlink, access, mkdir, readFile } from 'fs/promises'
+import { writeFile, rename, unlink, access, mkdir, readFile } from 'fs/promises'
 import { existsSync } from 'fs'
 import { join, dirname } from 'path'
 import { config } from './config.js'
@@ -25,6 +25,30 @@ const LIQUIDSOAP_LOG_PATH = config.liquidsoap.logPath
 const CHECK_SCRIPT_PATH = join(SCRIPTS_DIR, '_check_proc.sh')
 const PROCESS_CACHE_TTL_MS = 5000
 const _processCache = new Map() // mount -> { ts, result }
+
+/**
+ * Escribe un archivo de forma atómica (temp + rename).
+ *
+ * `playlist.m3u` se reescribe en cada cambio de playlist/franja. Si se
+ * escribe en sitio, Liquidsoap puede leerlo a medio escribir (truncado) y
+ * quedarse con una lista vieja/incompleta; eso hacía que, al terminar una
+ * franja, sonara una canción de la playlist anterior. Con rename, Liquidsoap
+ * siempre ve un archivo completo.
+ *
+ * Solo se usa para `playlist.m3u`: el agente lo recarga explícitamente por
+ * telnet. `ai-intros.m3u` y `jingles.m3u` dependen del watcher, así que se
+ * siguen escribiendo en sitio.
+ */
+async function writeFileAtomic(path, content, options) {
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`
+  try {
+    await writeFile(tmp, content, options)
+    await rename(tmp, path)
+  } catch (err) {
+    await unlink(tmp).catch(() => {})
+    throw err
+  }
+}
 
 // Mutex por cliente para evitar que dos llamadas concurrentes a startStream
 // (o start+restart) terminen spawnando dos procesos liquidsoap para el mismo
@@ -437,7 +461,7 @@ export async function regenerateM3u(clientId, { prepareSwitchTo = null } = {}) {
   await mkdir(dirname(m3uPath), { recursive: true })
 
   if (activeRows.length === 0) {
-    await writeFile(m3uPath, '', { mode: 0o644 })
+    await writeFileAtomic(m3uPath, '', { mode: 0o644 })
     logger.info({ clientId, m3uPath }, 'm3u vaciado (no hay playlist activa)')
     await reloadPlaylistSources(clientId).catch(() => undefined)
     return { active: false, trackCount: 0 }
@@ -601,7 +625,7 @@ export async function regenerateM3u(clientId, { prepareSwitchTo = null } = {}) {
       }
     }
   }
-  await writeFile(m3uPath, lines.join('\n') + '\n', { mode: 0o644 })
+  await writeFileAtomic(m3uPath, lines.join('\n') + '\n', { mode: 0o644 })
   logger.info(
     {
       clientId,
