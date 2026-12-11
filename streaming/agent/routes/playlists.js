@@ -4,7 +4,7 @@
 
 import { pool } from '../lib/db.js'
 import { logger } from '../lib/logger.js'
-import { regenerateM3u, applyScriptIfNeeded, queuePlaylistTransitions, markResumePending, setPlaylistRepeat } from '../lib/liquidsoap.js'
+import { regenerateM3u, applyScriptIfNeeded, queuePlaylistTransitions, markResumePending, setPlaylistRepeat, preparePlaylistSwitch } from '../lib/liquidsoap.js'
 import { deleteJingleFile } from '../lib/files.js'
 import crypto from 'crypto'
 
@@ -141,6 +141,17 @@ export default async function playlistRoutes(app) {
     const { clientId, id } = request.params
     const { name, description, repeat, alwaysStartFromTop, introJingleId, outroJingleId } = request.body || {}
 
+    // Guardar el repeat anterior: si la playlist está activa y el valor cambia,
+    // hay que descartar el request prefetched de la fuente que se activará.
+    let previousRepeat = null
+    if (typeof repeat === 'boolean') {
+      const [oldRows] = await pool.query(
+        'SELECT `repeat` FROM playlists WHERE id = ? AND clientId = ? LIMIT 1',
+        [id, clientId]
+      )
+      previousRepeat = oldRows[0]?.repeat == null ? true : Boolean(oldRows[0].repeat)
+    }
+
     const sets = []
     const params = []
     if (typeof name === 'string' && name.length > 0) { sets.push('name = ?'); params.push(name.slice(0, MAX_NAME)) }
@@ -203,6 +214,10 @@ export default async function playlistRoutes(app) {
           `SELECT isActive FROM playlists WHERE id = ?`, [id]
         )
         if (isActiveRows[0]?.isActive) {
+          if (previousRepeat !== repeat) {
+            await preparePlaylistSwitch(clientId, repeat)
+            await regenerateM3u(clientId)
+          }
           await setPlaylistRepeat(clientId, repeat)
         }
       } catch (err) {
@@ -280,12 +295,13 @@ export default async function playlistRoutes(app) {
         return reply.code(404).send({ error: 'not_found' })
       }
       const [previousRows] = await conn.query(
-        `SELECT id, outroJingleId FROM playlists WHERE clientId = ? AND isActive = 1 LIMIT 1`,
+        `SELECT id, outroJingleId, \`repeat\` FROM playlists WHERE clientId = ? AND isActive = 1 LIMIT 1`,
         [clientId]
       )
       activationTransition = {
         previousId: previousRows[0]?.id || null,
         previousOutroId: previousRows[0]?.outroJingleId || null,
+        previousRepeat: previousRows[0]?.repeat == null ? true : Boolean(previousRows[0].repeat),
         nextId: id,
         nextIntroId: plRows[0].introJingleId || null,
         nextRepeat: plRows[0].repeat == null ? true : Boolean(plRows[0].repeat),
@@ -319,7 +335,12 @@ export default async function playlistRoutes(app) {
       }
     } else {
       try {
-        await regenerateM3u(clientId)
+        await regenerateM3u(clientId, {
+          prepareSwitchTo:
+            activationTransition.previousRepeat !== activationTransition.nextRepeat
+              ? activationTransition.nextRepeat
+              : null,
+        })
       } catch (err) {
         logger.warn({ err, clientId }, 'No se pudo regenerar el m3u al activar la playlist')
       }

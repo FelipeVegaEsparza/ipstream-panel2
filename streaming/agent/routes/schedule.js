@@ -292,12 +292,14 @@ async function applyScheduleForClient(clientId) {
   )
   const currentActiveId = activeRows[0]?.id || null
   let currentOutroId = null
+  let currentRepeat = true
   if (currentActiveId) {
     const [currentRows] = await pool.query(
-      'SELECT outroJingleId FROM playlists WHERE id = ? AND clientId = ? LIMIT 1',
+      'SELECT outroJingleId, `repeat` FROM playlists WHERE id = ? AND clientId = ? LIMIT 1',
       [currentActiveId, clientId]
     )
     currentOutroId = currentRows[0]?.outroJingleId || null
+    currentRepeat = currentRows[0]?.repeat == null ? true : Boolean(currentRows[0].repeat)
   }
 
   const [rsRows] = await pool.query(
@@ -371,7 +373,9 @@ async function applyScheduleForClient(clientId) {
     // recarga en caliente y el repeat se aplica por telnet; la cola de
     // transiciones reproduce el cierre y la intro en el próximo límite de tema.
     try {
-      await regenerateM3u(clientId)
+      await regenerateM3u(clientId, {
+        prepareSwitchTo: currentRepeat !== fallbackRepeat ? fallbackRepeat : null,
+      })
     } catch (err) {
       logger.warn({ err, clientId }, 'No se pudo regenerar el m3u al restaurar la playlist')
     }
@@ -427,7 +431,9 @@ async function applyScheduleForClient(clientId) {
     }
   } else {
     try {
-      await regenerateM3u(clientId)
+      await regenerateM3u(clientId, {
+        prepareSwitchTo: currentRepeat !== scheduledRepeat ? scheduledRepeat : null,
+      })
     } catch (err) {
       logger.warn({ err, clientId }, 'No se pudo regenerar el m3u al cambiar de franja')
     }

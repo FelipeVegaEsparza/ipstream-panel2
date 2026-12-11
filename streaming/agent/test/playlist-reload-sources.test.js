@@ -14,7 +14,7 @@ process.env.ICE_HOSTNAME = 'localhost'
 process.env.HARBOR_PUBLIC_HOSTNAME = 'localhost'
 process.env.LIVE_SESSION_SECRET = 'test-live-secret'
 
-const { reloadMusicSources } = await import('../lib/liquidsoap-telnet.js')
+const { reloadMusicSources, skipMusicSource } = await import('../lib/liquidsoap-telnet.js')
 
 test('recarga las dos fuentes de música usando el mount de Icecast (loop y una pasada)', async () => {
   const calls = []
@@ -59,4 +59,22 @@ test('no falla completo si una fuente rechaza la conexión', async () => {
   assert.equal(result[0].applied, true)
   assert.equal(result[1].applied, false)
   assert.match(result[1].error, /ECONNREFUSED/)
+})
+
+test('descarta el prefetched de la fuente que se va a activar', async () => {
+  const calls = []
+  const telnet = async (port, command) => {
+    calls.push([port, command])
+    return 'OK'
+  }
+
+  const loop = await skipMusicSource(1234, 'radio_test', true, { telnet })
+  const once = await skipMusicSource(1234, 'radio_test', false, { telnet })
+
+  assert.deepEqual(calls, [
+    [1234, 'radio_test-music.skip'],
+    [1234, 'radio_test-music-once.skip'],
+  ])
+  assert.equal(loop.applied, true)
+  assert.equal(once.applied, true)
 })

@@ -12,7 +12,7 @@ import { listAiIntroFiles, clientAiIntrosDir, specialAudioExists, specialAudioPa
 import { aiLayersEnabled, buildAiLayerLines } from './m3u-layers.js'
 import { buildSpecialBlock, insertionPositions, isSpecialInWindow, todayInTimezone } from './special-schedule.js'
 import { rotateAfterTrack, annotatedTrackUri } from './playlist-order.js'
-import { telnetCommand, isAnyHarborSourceConnected, reloadMusicSource, reloadMusicSources } from './liquidsoap-telnet.js'
+import { telnetCommand, isAnyHarborSourceConnected, reloadMusicSource, reloadMusicSources, skipMusicSource } from './liquidsoap-telnet.js'
 
 const execp = promisify(exec)
 
@@ -413,7 +413,16 @@ async function getActivePlaylist(clientId) {
   return rows[0] || null
 }
 
-export async function regenerateM3u(clientId) {
+export async function regenerateM3u(clientId, { prepareSwitchTo = null } = {}) {
+  // Antes de reescribir el m3u, descartar el request prefetched de la fuente
+  // que se va a activar. Si no, al cambiar `repeat` puede sonar la primera
+  // canción de la playlist anterior (o la primera de la franja que termina).
+  if (prepareSwitchTo !== null) {
+    await preparePlaylistSwitch(clientId, prepareSwitchTo).catch((err) => {
+      logger.warn({ err, clientId }, 'No se pudo preparar la fuente para el cambio de playlist')
+    })
+  }
+
   const [activeRows] = await pool.query(
     `SELECT id, lastPlayedTrackId, resumePending, alwaysStartFromTop
        FROM playlists WHERE clientId = ? AND isActive = 1 LIMIT 1`,
@@ -649,6 +658,41 @@ export async function reloadPlaylistSources(clientId) {
     )
   }
   return { applied: sources.some((entry) => entry.applied), sources }
+}
+
+/**
+ * Prepara el cambio a una playlist con otro `repeat`: descarta el request
+ * prefetched de la fuente que quedará activa. Debe llamarse antes de
+ * reescribir el `.m3u`; `regenerateM3u` se encarga de hacerlo cuando recibe
+ * `prepareSwitchTo`.
+ */
+export async function preparePlaylistSwitch(clientId, nextRepeat) {
+  const [rsRows] = await pool.query(
+    'SELECT liquidsoapRunning, liquidsoapTelnetPort, icecastMount FROM radio_streams WHERE clientId = ? LIMIT 1',
+    [clientId]
+  )
+  const rs = rsRows[0]
+  if (!rs?.liquidsoapRunning || !rs?.liquidsoapTelnetPort || !rs?.icecastMount) {
+    return { applied: false, reason: 'stream_stopped' }
+  }
+
+  const result = await skipMusicSource(
+    rs.liquidsoapTelnetPort,
+    rs.icecastMount,
+    Boolean(nextRepeat)
+  )
+  if (!result.applied) {
+    logger.warn(
+      { clientId, source: result.source, err: result.error },
+      'No se pudo descartar el request prefetched de la fuente de playlist'
+    )
+  } else {
+    logger.info(
+      { clientId, source: result.source },
+      'Fuente de playlist preparada para el cambio'
+    )
+  }
+  return result
 }
 
 export async function regenerateAiIntrosM3u(clientId) {

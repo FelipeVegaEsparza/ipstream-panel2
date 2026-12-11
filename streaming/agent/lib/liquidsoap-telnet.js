@@ -125,6 +125,34 @@ export async function reloadMusicSources(port, icecastMount, deps = {}) {
 }
 
 /**
+ * Descarta el request preparado en una fuente de música.
+ *
+ * `reload(empty_queue=true)` limpia la cola, pero no el request que
+ * Liquidsoap ya dejó prefetched. Esa entrada puede ser de la playlist
+ * anterior y, al activar la fuente, suena antes que el m3u nuevo. Correr
+ * `skip` sobre la fuente inactiva antes de reescribir el m3u descarta ese
+ * request viejo.
+ */
+export async function skipMusicSource(port, icecastMount, repeat, { telnet = telnetCommand } = {}) {
+  const source = `${icecastMount}-${repeat ? 'music' : 'music-once'}`
+  try {
+    const response = String((await telnet(port, `${source}.skip`)) ?? '')
+    const rejectedByLiquidsoap = /unknown command/i.test(response) || /^ERROR/i.test(response)
+    return {
+      source,
+      applied: !rejectedByLiquidsoap,
+      error: rejectedByLiquidsoap ? response.trim() : null,
+    }
+  } catch (err) {
+    return {
+      source,
+      applied: false,
+      error: String(err?.message || err),
+    }
+  }
+}
+
+/**
  * Verifica si una variable de source está activa (ready).
  * NOTA: en Liquidsoap 2.4.x el método source.is_ready() NO está expuesto
  * por telnet. Este helper queda para versiones antiguas / compatibilidad;
