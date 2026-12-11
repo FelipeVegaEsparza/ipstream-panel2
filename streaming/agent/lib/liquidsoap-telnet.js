@@ -79,14 +79,18 @@ export async function telnetCommand(port, command) {
 
 /**
  * Relee el `.m3u` en una de las fuentes de música que genera el script:
- * `<clientId>-music` (loop) si `repeat` es true, o `<clientId>-music-once`
- * (una pasada) si es false.
+ * `<icecastMount>-music` (loop) si `repeat` es true, o
+ * `<icecastMount>-music-once` (una pasada) si es false.
+ *
+ * Ojo: los IDs de las fuentes usan el mount de Icecast (p. ej.
+ * `radio_b50e79bc59d7-music`), no el clientId. El comando de `repeat` sí usa
+ * el clientId (`<clientId>-music.repeat`).
  *
  * No lanza si la fuente no existe (scripts viejos): devuelve el resultado
  * para que el llamador decida qué loguear.
  */
-export async function reloadMusicSource(port, clientId, repeat, { telnet = telnetCommand } = {}) {
-  const source = `${clientId}-${repeat ? 'music' : 'music-once'}`
+export async function reloadMusicSource(port, icecastMount, repeat, { telnet = telnetCommand } = {}) {
+  const source = `${icecastMount}-${repeat ? 'music' : 'music-once'}`
   try {
     const response = String((await telnet(port, `${source}.reload`)) ?? '')
     const rejectedByLiquidsoap = /unknown command/i.test(response) || /^ERROR/i.test(response)
@@ -113,10 +117,10 @@ export async function reloadMusicSource(port, clientId, repeat, { telnet = telne
  * empezar a reproducir la playlist anterior. Releer ambas deja las dos colas
  * alineadas con el archivo recién escrito.
  */
-export async function reloadMusicSources(port, clientId, deps = {}) {
+export async function reloadMusicSources(port, icecastMount, deps = {}) {
   return Promise.all([
-    reloadMusicSource(port, clientId, true, deps),
-    reloadMusicSource(port, clientId, false, deps),
+    reloadMusicSource(port, icecastMount, true, deps),
+    reloadMusicSource(port, icecastMount, false, deps),
   ])
 }
 

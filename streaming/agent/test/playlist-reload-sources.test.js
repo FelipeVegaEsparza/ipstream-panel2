@@ -16,22 +16,22 @@ process.env.LIVE_SESSION_SECRET = 'test-live-secret'
 
 const { reloadMusicSources } = await import('../lib/liquidsoap-telnet.js')
 
-test('recarga las dos fuentes de música del cliente (loop y una pasada)', async () => {
+test('recarga las dos fuentes de música usando el mount de Icecast (loop y una pasada)', async () => {
   const calls = []
   const telnet = async (port, command) => {
     calls.push([port, command])
     return 'OK'
   }
 
-  const result = await reloadMusicSources(1234, 'client-1', { telnet })
+  const result = await reloadMusicSources(1234, 'radio_b50e79bc59d7', { telnet })
 
   assert.deepEqual(calls, [
-    [1234, 'client-1-music.reload'],
-    [1234, 'client-1-music-once.reload'],
+    [1234, 'radio_b50e79bc59d7-music.reload'],
+    [1234, 'radio_b50e79bc59d7-music-once.reload'],
   ])
   assert.deepEqual(result, [
-    { source: 'client-1-music', applied: true, error: null },
-    { source: 'client-1-music-once', applied: true, error: null },
+    { source: 'radio_b50e79bc59d7-music', applied: true, error: null },
+    { source: 'radio_b50e79bc59d7-music-once', applied: true, error: null },
   ])
 })
 
@@ -41,7 +41,7 @@ test('marca como no aplicada la fuente que Liquidsoap no conoce', async () => {
     return 'OK'
   }
 
-  const result = await reloadMusicSources(1234, 'client-1', { telnet })
+  const result = await reloadMusicSources(1234, 'radio_test', { telnet })
 
   assert.equal(result[0].applied, true)
   assert.equal(result[1].applied, false)
@@ -54,7 +54,7 @@ test('no falla completo si una fuente rechaza la conexión', async () => {
     return 'OK'
   }
 
-  const result = await reloadMusicSources(1234, 'client-1', { telnet })
+  const result = await reloadMusicSources(1234, 'radio_test', { telnet })
 
   assert.equal(result[0].applied, true)
   assert.equal(result[1].applied, false)

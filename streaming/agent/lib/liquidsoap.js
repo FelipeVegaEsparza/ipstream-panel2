@@ -625,15 +625,15 @@ export async function regenerateM3u(clientId) {
  */
 export async function reloadPlaylistSources(clientId) {
   const [rsRows] = await pool.query(
-    'SELECT liquidsoapRunning, liquidsoapTelnetPort FROM radio_streams WHERE clientId = ? LIMIT 1',
+    'SELECT liquidsoapRunning, liquidsoapTelnetPort, icecastMount FROM radio_streams WHERE clientId = ? LIMIT 1',
     [clientId]
   )
   const rs = rsRows[0]
-  if (!rs?.liquidsoapRunning || !rs?.liquidsoapTelnetPort) {
+  if (!rs?.liquidsoapRunning || !rs?.liquidsoapTelnetPort || !rs?.icecastMount) {
     return { applied: false, reason: 'stream_stopped', sources: [] }
   }
 
-  const sources = await reloadMusicSources(rs.liquidsoapTelnetPort, clientId)
+  const sources = await reloadMusicSources(rs.liquidsoapTelnetPort, rs.icecastMount)
   for (const entry of sources) {
     if (!entry.applied) {
       logger.warn(
@@ -678,11 +678,11 @@ export async function regenerateAiIntrosM3u(clientId) {
  */
 export async function setPlaylistRepeat(clientId, repeat) {
   const [rsRows] = await pool.query(
-    'SELECT liquidsoapRunning, liquidsoapTelnetPort FROM radio_streams WHERE clientId = ? LIMIT 1',
+    'SELECT liquidsoapRunning, liquidsoapTelnetPort, icecastMount FROM radio_streams WHERE clientId = ? LIMIT 1',
     [clientId]
   )
   const rs = rsRows[0]
-  if (!rs?.liquidsoapRunning || !rs?.liquidsoapTelnetPort) {
+  if (!rs?.liquidsoapRunning || !rs?.liquidsoapTelnetPort || !rs?.icecastMount) {
     return { applied: false, reason: 'stream_stopped' }
   }
 
@@ -709,7 +709,7 @@ export async function setPlaylistRepeat(clientId, repeat) {
   // La fuente que queda activa tras el switch debe releer el m3u actual. La
   // inactiva puede conservar la cola de la playlist anterior (ver
   // reloadMusicSources), así que la recargamos antes del próximo límite de tema.
-  const reloaded = await reloadMusicSource(rs.liquidsoapTelnetPort, clientId, Boolean(repeat))
+  const reloaded = await reloadMusicSource(rs.liquidsoapTelnetPort, rs.icecastMount, Boolean(repeat))
   if (!reloaded.applied) {
     logger.warn(
       { clientId, source: reloaded.source, err: reloaded.error },
